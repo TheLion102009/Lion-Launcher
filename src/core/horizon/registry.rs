@@ -8,6 +8,9 @@
 //! Vor der Installation wird jede Datei geprüft (`mod-index.md`, „Before a file is installed“):
 //! Herkunft, Größe, SHA-256, Minisign-Signatur des Autors (falls er einen Schlüssel hat),
 //! zurückgezogene Dateien und die ID im Manifest der Mod.
+//!
+//! Ist GitHub nicht erreichbar, kommen Index und Dateien vom Ausweich-Server
+//! ([`super::mirror`]); geprüft wird gleich.
 
 use crate::types::mod_info::{FileHashes, GalleryImage, ModFile, ModInfo, ModSource, ModVersion};
 use serde::Deserialize;
@@ -91,6 +94,9 @@ pub struct Version {
     #[serde(default)]
     pub hooks: Option<u64>,
     pub file: VersionFile,
+    /// Nur vom Ausweich-Server bekannt (nicht im zuletzt von GitHub geladenen Index)
+    #[serde(skip)]
+    pub mirror_only: bool,
 }
 
 impl Version {
@@ -233,7 +239,9 @@ fn unreachable_message(error: &reqwest::Error) -> String {
     }
 }
 
-/// Index laden (höchstens alle zehn Minuten neu; offline die letzte gespeicherte Kopie).
+/// Index laden (höchstens alle zehn Minuten neu). Antwortet GitHub nicht, kommt er vom
+/// Ausweich-Server (geprüft gegen die letzte gespeicherte Kopie, siehe [`super::mirror`]);
+/// ist auch der nicht erreichbar, gilt die gespeicherte Kopie.
 pub async fn index() -> Result<Arc<Index>, String> {
     if let Some((loaded, index)) = INDEX.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         if loaded.elapsed() < INDEX_MAX_AGE {
@@ -256,8 +264,19 @@ pub async fn index() -> Result<Arc<Index>, String> {
             index
         }
         Err(e) => {
-            let cached = std::fs::read(index_cache_file()).map_err(|_| unreachable_message(&e))?;
-            parse_index(&cached)?
+            // Die gespeicherte Kopie bleibt unverändert die von GitHub
+            let cached = std::fs::read(index_cache_file())
+                .ok()
+                .and_then(|bytes| parse_index(&bytes).ok());
+            match super::mirror::mod_index().await {
+                Ok(mirror) => {
+                    tracing::warn!("Horizon index unreachable ({e}), using the mirror");
+                    super::mirror::merge(cached.as_ref(), &mirror)
+                }
+                Err(mirror_error) => cached.ok_or_else(|| {
+                    format!("{} – {mirror_error}", unreachable_message(&e))
+                })?,
+            }
         }
     };
     let index = Arc::new(index);
@@ -293,19 +312,23 @@ fn version_runs(project: &Project, version: &Version, content: &BuildContent) ->
         return false;
     }
     let api = version.api.as_deref().unwrap_or_default();
+    // Nur vom Ausweich-Server bekannt und ohne API-Angabe: der Mirror bietet nur an, was zur
+    // aktuellen Spielversion gehört
+    let unknown_api = version.mirror_only && api.is_empty();
     match project.kind.as_str() {
         // Content-Mods mit anderen Fähigkeiten als `registries` installiert auch der
         // Horizon-Launcher nicht einzeln
         "mod" => {
-            content.mod_api.iter().any(|a| a == api)
-                && version.capabilities.iter().all(|c| c == "registries")
+            unknown_api
+                || (content.mod_api.iter().any(|a| a == api)
+                    && version.capabilities.iter().all(|c| c == "registries"))
         }
-        "shader" => content.shader_api.iter().any(|a| a == api),
+        "shader" => unknown_api || content.shader_api.iter().any(|a| a == api),
         "resourcepack" | "shaderpack" => true,
         // Ob eine Version für einen anderen Build passt, prüft der Bau selbst; vorher lässt sich
         // nur ausschließen, was mehr Hook-Punkte braucht, als der Build hat
         "native-mod" => {
-            version.native_commit().is_some()
+            (unknown_api || version.native_commit().is_some())
                 && match (version.hooks, content.native_hooks) {
                     (Some(needed), Some(offered)) => needed <= offered,
                     _ => true,
@@ -538,9 +561,10 @@ pub async fn categories(kind: ContentKind) -> Result<Vec<String>, String> {
 
 // ── Prüfen und Installieren ──────────────────────────────────────────────────
 
-/// Nur Release-Dateien der Registry oder des eigenen GitHub-Repos des Projekts.
+/// Nur Release-Dateien der Registry, des eigenen GitHub-Repos des Projekts oder des
+/// Ausweich-Servers.
 fn allowed_url(url: &str) -> bool {
-    if url.starts_with(FILE_HOST) {
+    if url.starts_with(FILE_HOST) || super::mirror::is_mod_file_url(url) {
         return true;
     }
     let Some(rest) = url.strip_prefix("https://github.com/") else {
@@ -688,19 +712,26 @@ async fn download_checked(
     if file.size > MAX_FILE_BYTES {
         return Err("Die Datei ist größer als 64 MiB".into());
     }
-    let bytes = reqwest::Client::builder()
-        .user_agent(concat!("Lion-Launcher/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(600))
-        .build()
-        .map_err(|e| e.to_string())?
-        .get(&file.url)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("Download fehlgeschlagen: {}", unreachable_message(&e)))?
-        .bytes()
-        .await
-        .map_err(|e| format!("Download fehlgeschlagen: {e}"))?;
+    // Erst die Adresse aus dem Index, sonst dieselbe Datei (gleiche SHA-256) vom
+    // Ausweich-Server – geprüft wird danach in beiden Fällen gleich
+    let bytes = match fetch_file(&file.url).await {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            let mirror_url = super::mirror::mod_file_url(&file.sha256)
+                .await
+                .filter(|url| *url != file.url);
+            let Some(mirror_url) = mirror_url else {
+                return Err(format!("Download fehlgeschlagen: {}", unreachable_message(&e)));
+            };
+            tracing::warn!("Horizon file download failed ({e}), trying the mirror");
+            fetch_file(&mirror_url).await.map_err(|mirror_error| {
+                format!(
+                    "Download fehlgeschlagen: {} (Ausweich-Server: {mirror_error})",
+                    unreachable_message(&e)
+                )
+            })?
+        }
+    };
     if bytes.len() as u64 != file.size {
         return Err("Die Dateigröße stimmt nicht mit dem Verzeichnis überein".into());
     }
@@ -725,7 +756,17 @@ async fn download_checked(
         "native-mod" => check_native_manifest(&bytes, &project.id)?,
         _ => {}
     }
-    Ok(bytes.to_vec())
+    Ok(bytes)
+}
+
+async fn fetch_file(url: &str) -> Result<Vec<u8>, reqwest::Error> {
+    let response = crate::core::http::HTTP_CLIENT
+        .get(url)
+        .timeout(Duration::from_secs(600))
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok(response.bytes().await?.to_vec())
 }
 
 fn content_kind_of(project: &Project) -> Option<ContentKind> {
@@ -1303,5 +1344,23 @@ mod tests {
         println!("{} mods, {} shaders", mods.len(), shaders.len());
         assert!(!mods.is_empty());
         assert!(!shaders.is_empty());
+    }
+
+    /// Installiert einen Content-Mod und einen nativen Mod – solange GitHub fehlt, über den
+    /// Ausweich-Server, mit allen Prüfungen.
+    #[tokio::test]
+    #[ignore = "benötigt Internet"]
+    async fn live_install_works_without_github() {
+        let dir = std::env::temp_dir().join("lion-horizon-mirror-install");
+        std::fs::remove_dir_all(&dir).ok();
+        for id in ["wayfarer_stones_native", "zoom", "abelha_skull"] {
+            match install(&dir, id, None).await {
+                Ok(file) => println!("{id}: {file}"),
+                Err(e) if e.contains("Projekt nicht") => println!("{id}: nicht im Index"),
+                Err(e) => panic!("{id}: {e}"),
+            }
+        }
+        assert!(dir.join(NATIVE_DIR).join("wayfarer_stones_native.hmod").is_file());
+        std::fs::remove_dir_all(dir).ok();
     }
 }

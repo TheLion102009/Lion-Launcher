@@ -13,8 +13,11 @@
 //!    über die Standardeingabe, nie über die Kommandozeile.
 //!
 //! Inhalte (Mods, Resource Packs, Shader) kommen aus Horizons eigenem Verzeichnis ([`registry`]).
+//!
+//! Antwortet Horizons GitHub-Projekt nicht, springt ein Ausweich-Server ein ([`mirror`]).
 
 pub mod build;
+pub mod mirror;
 pub mod native;
 pub mod registry;
 
@@ -83,7 +86,7 @@ async fn current_build() -> Result<String, String> {
             },
         },
         Err(e) => fallback.ok_or_else(|| {
-            format!("Horizon ist noch nicht installiert und GitHub ist nicht erreichbar: {e}")
+            format!("Horizon ist noch nicht installiert und weder GitHub noch der Ausweich-Server sind erreichbar: {e}")
         }),
     }
 }

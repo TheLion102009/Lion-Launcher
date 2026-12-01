@@ -9,6 +9,9 @@
 //! `.installed`, Ressourcen in `.local/horizon-client/<mc>`). So kann dessen Kommandozeile
 //! (für native Mods, siehe [`super::native`]) dieselben Builds und Ressourcen nutzen, ohne
 //! etwas doppelt zu laden oder vorzubereiten.
+//!
+//! Antwortet GitHub nicht, kommen Build und Werkzeuge vom Ausweich-Server ([`super::mirror`]):
+//! dieselben offiziellen Archive mit denselben signierten Prüfsummen, geprüft wie oben.
 
 use crate::utils::process::HideConsoleWindow;
 use base64::Engine as _;
@@ -168,7 +171,14 @@ pub struct LatestBuild {
     pub id: String,
     /// Anzeigename, z.B. `Nightly 2026-11-13 · 9f42064`
     pub name: String,
-    release: Release,
+    source: BuildSource,
+}
+
+#[derive(Debug, Clone)]
+enum BuildSource {
+    GitHub(Release),
+    /// Ausweich-Server: SHA-256 des Archivs aus dem signierten `SHA256SUMS`
+    Mirror { sha256: String },
 }
 
 fn http() -> reqwest::Client {
@@ -195,7 +205,21 @@ fn build_id(name: &str, commit: &str) -> String {
     format!("nightly-{date}-{short}")
 }
 
+/// Neuester Nightly: von GitHub, und nur wenn das nicht antwortet vom Ausweich-Server.
 pub async fn latest() -> Result<LatestBuild, String> {
+    match latest_from_github().await {
+        Ok(latest) => Ok(latest),
+        Err(github) => {
+            let latest = latest_from_mirror()
+                .await
+                .map_err(|mirror| format!("{github} – Ausweich-Server: {mirror}"))?;
+            tracing::warn!("{github}; using {} from the mirror", latest.id);
+            Ok(latest)
+        }
+    }
+}
+
+async fn latest_from_github() -> Result<LatestBuild, String> {
     let release: Release = http()
         .get(RELEASE_API)
         .header("Accept", "application/vnd.github+json")
@@ -210,7 +234,41 @@ pub async fn latest() -> Result<LatestBuild, String> {
     Ok(LatestBuild {
         id: build_id(&release.name, &release.target_commitish),
         name: release.name.clone(),
-        release,
+        source: BuildSource::GitHub(release),
+    })
+}
+
+/// Nightly auf dem Ausweich-Server: `SHA256SUMS` muss mit Horizons Schlüssel signiert sein,
+/// Commit und Datum stehen in `sdk.json`, das selbst in `SHA256SUMS` gelistet ist.
+async fn latest_from_mirror() -> Result<LatestBuild, String> {
+    let asset = platform_asset().ok_or("Horizon gibt es für dieses System (noch) nicht")?;
+    let client = http();
+    let url = |name: &str| format!("{}{name}", super::mirror::NIGHTLY);
+    let sums = download_text(&client, &url("SHA256SUMS")).await?;
+    let signature = download_text(&client, &url("SHA256SUMS.sig")).await?;
+    if !verify_checksums(&sums, &String::from_utf8_lossy(&signature), RELEASE_TAG) {
+        return Err("Die Signatur des Nightlys ist ungültig".into());
+    }
+    let sums = String::from_utf8_lossy(&sums);
+    let sdk = download_text(&client, &url("sdk.json")).await?;
+    if expected_sha256(&sums, "sdk.json") != Some(hex::encode(Sha256::digest(&sdk))) {
+        return Err("Die Build-Beschreibung passt nicht zur Signatur".into());
+    }
+    let sdk: serde_json::Value =
+        serde_json::from_slice(&sdk).map_err(|e| format!("Ungültige Build-Beschreibung: {e}"))?;
+    let commit = sdk["build"]["commit"].as_str().unwrap_or_default();
+    let date = sdk["build"]["date"].as_str().unwrap_or_default();
+    let id = build_id(date, commit);
+    let short = id.rsplit('-').next().unwrap_or_default().to_string();
+    if short.len() < 7 || id.contains("-unknown-") {
+        return Err("Die Build-Beschreibung nennt keinen Commit oder kein Datum".into());
+    }
+    let sha256 = expected_sha256(&sums, asset)
+        .ok_or_else(|| format!("Kein Archiv für dieses System ({asset})"))?;
+    Ok(LatestBuild {
+        id,
+        name: format!("Nightly {date} · {short}"),
+        source: BuildSource::Mirror { sha256 },
     })
 }
 
@@ -331,8 +389,35 @@ async fn download_signed_asset(
         .await
         .and_then(|r| r.error_for_status())
         .map_err(|e| format!("Download fehlgeschlagen: {e}"))?;
-    let total = response.content_length().unwrap_or(asset.size).max(1);
-    let mut file = tokio::fs::File::create(&part)
+    let actual = stream_to_file(response, &part, asset.size, label, progress).await?;
+    if actual != expected {
+        tokio::fs::remove_file(&part).await.ok();
+        return Err(format!(
+            "Prüfsumme von {label} stimmt nicht – Download abgebrochen"
+        ));
+    }
+    tokio::fs::remove_file(&archive).await.ok();
+    tokio::fs::rename(&part, &archive)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    progress(format!("Entpacke {label}..."), 10);
+    let unpacked = unpack(&archive, dest).await;
+    tokio::fs::remove_file(&archive).await.ok();
+    unpacked
+}
+
+/// Lädt eine Antwort in eine Datei, meldet den Fortschritt (Download belegt 0–10 % des
+/// Gesamtfortschritts) und liefert die SHA-256 des Inhalts.
+async fn stream_to_file(
+    response: reqwest::Response,
+    path: &Path,
+    size_hint: u64,
+    label: &str,
+    progress: &(dyn Fn(String, u8) + Sync),
+) -> Result<String, String> {
+    let total = response.content_length().unwrap_or(size_hint).max(1);
+    let mut file = tokio::fs::File::create(path)
         .await
         .map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();
@@ -353,27 +438,32 @@ async fn download_signed_asset(
                     done / 1_048_576,
                     total / 1_048_576
                 ),
-                // Download belegt 0–10 % des Gesamtfortschritts
                 percent / 10,
             );
         }
     }
     file.flush().await.map_err(|e| e.to_string())?;
-    drop(file);
-    if hex::encode(hasher.finalize()) != expected {
-        tokio::fs::remove_file(&part).await.ok();
-        return Err(format!(
-            "Prüfsumme von {label} stimmt nicht – Download abgebrochen"
-        ));
-    }
-    tokio::fs::remove_file(&archive).await.ok();
-    tokio::fs::rename(&part, &archive)
-        .await
-        .map_err(|e| e.to_string())?;
+    Ok(hex::encode(hasher.finalize()))
+}
 
-    progress(format!("Entpacke {label}..."), 10);
+/// SHA-256 einer Datei.
+async fn file_sha256(path: &Path) -> Result<String, String> {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+        let mut hasher = Sha256::new();
+        std::io::copy(&mut file, &mut hasher).map_err(|e| e.to_string())?;
+        Ok(hex::encode(hasher.finalize()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Entpackt ein geprüftes Archiv nach `dest` (Inhalt des einzigen Unterordners, falls das
+/// Archiv einen hat).
+async fn unpack(archive: &Path, dest: &Path) -> Result<(), String> {
     let staging = dest.with_extension("tmp");
-    let archive_for_task = archive.clone();
+    let archive_for_task = archive.to_path_buf();
     let staging_for_task = staging.clone();
     tokio::task::spawn_blocking(move || extract(&archive_for_task, &staging_for_task))
         .await
@@ -387,7 +477,110 @@ async fn download_signed_asset(
     }
     std::fs::rename(&root, dest).map_err(|e| e.to_string())?;
     std::fs::remove_dir_all(&staging).ok();
+    Ok(())
+}
+
+// ── Ausweich-Server ──────────────────────────────────────────────────────────
+
+/// Entpacktes Offline-Paket des Ausweich-Servers; wird gelöscht, wenn es nicht mehr gebraucht
+/// wird. Es enthält die offiziellen Archive mit ihren signierten Prüfsummen unter `assets/`.
+struct MirrorBundle {
+    dir: PathBuf,
+}
+
+impl Drop for MirrorBundle {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.dir).ok();
+    }
+}
+
+impl MirrorBundle {
+    fn file(&self, name: &str) -> Option<PathBuf> {
+        walkdir::WalkDir::new(&self.dir)
+            .max_depth(4)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .find(|e| e.file_type().is_file() && e.file_name() == name)
+            .map(|e| e.into_path())
+    }
+
+    /// Tag der enthaltenen Horizon-Werkzeuge (z.B. `launcher@0.2.108`) aus der Beschreibung des
+    /// Pakets – über diesen Tag läuft ihre Signatur, ein falscher Tag fällt also auf.
+    fn launcher_tag(&self) -> Option<String> {
+        let readme = std::fs::read_to_string(self.file("README.txt")?).ok()?;
+        launcher_tag_in(&readme)
+    }
+}
+
+fn launcher_tag_in(text: &str) -> Option<String> {
+    let start = text.find("Launcher ")? + "Launcher ".len();
+    let version: String = text[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let version = version.trim_end_matches('.');
+    (!version.is_empty()).then(|| format!("launcher@{version}"))
+}
+
+async fn download_mirror_bundle(
+    label: &str,
+    progress: &(dyn Fn(String, u8) + Sync),
+) -> Result<MirrorBundle, String> {
+    let name = super::mirror::bundle_name()
+        .ok_or("Der Ausweich-Server hat kein Paket für dieses System")?;
+    let downloads = horizon_dir().join("downloads");
+    tokio::fs::create_dir_all(&downloads)
+        .await
+        .map_err(|e| e.to_string())?;
+    let archive = downloads.join(name);
+    let response = http()
+        .get(format!("{}/{name}", super::mirror::BASE))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("Ausweich-Server nicht erreichbar: {e}"))?;
+    let downloaded = stream_to_file(response, &archive, 0, label, progress).await;
+    if let Err(e) = downloaded {
+        tokio::fs::remove_file(&archive).await.ok();
+        return Err(e);
+    }
+    progress(format!("Entpacke {label}..."), 10);
+    let dir = downloads.join("mirror-bundle");
+    let (archive_for_task, dir_for_task) = (archive.clone(), dir.clone());
+    let extracted =
+        tokio::task::spawn_blocking(move || extract(&archive_for_task, &dir_for_task)).await;
     tokio::fs::remove_file(&archive).await.ok();
+    let bundle = MirrorBundle { dir };
+    extracted.map_err(|e| e.to_string())??;
+    Ok(bundle)
+}
+
+/// Installiert den Build aus dem Offline-Paket des Ausweich-Servers. Das Archiv darin muss die
+/// SHA-256 aus dem signierten `SHA256SUMS` haben, sonst wird nichts entpackt.
+async fn install_from_mirror(
+    asset_name: &str,
+    sha256: &str,
+    target: &Path,
+    progress: &(dyn Fn(String, u8) + Sync),
+) -> Result<(), String> {
+    let bundle = download_mirror_bundle("Horizon (Ausweich-Server)", progress).await?;
+    let archive = bundle
+        .file(asset_name)
+        .ok_or_else(|| format!("{asset_name} fehlt im Paket des Ausweich-Servers"))?;
+    if file_sha256(&archive).await? != sha256 {
+        return Err(
+            "Das Horizon-Archiv vom Ausweich-Server passt nicht zur signierten Prüfsumme – Installation abgebrochen"
+                .into(),
+        );
+    }
+    progress("Entpacke Horizon...".into(), 10);
+    unpack(&archive, target).await?;
+    // Die Werkzeuge für native Mods liegen im selben Paket – gleich mitnehmen
+    if installed_cli().is_none() {
+        if let Err(e) = install_cli_from_bundle(&bundle).await {
+            tracing::warn!("Horizon tools from the mirror bundle: {}", e);
+        }
+    }
     Ok(())
 }
 
@@ -401,15 +594,15 @@ pub async fn install(
     }
     let asset_name = platform_asset().ok_or("Horizon gibt es für dieses System (noch) nicht")?;
     let target = build_dir(&latest.id);
-    download_signed_asset(
-        &latest.release,
-        asset_name,
-        RELEASE_TAG,
-        &target,
-        "Horizon",
-        progress,
-    )
-    .await?;
+    match &latest.source {
+        BuildSource::GitHub(release) => {
+            download_signed_asset(release, asset_name, RELEASE_TAG, &target, "Horizon", progress)
+                .await?
+        }
+        BuildSource::Mirror { sha256 } => {
+            install_from_mirror(asset_name, sha256, &target, progress).await?
+        }
+    }
     write_horizon_markers(&target)?;
     std::fs::write(target.join(COMPLETE_MARKER), &latest.name).map_err(|e| e.to_string())?;
     remove_old_builds(&latest.id);
@@ -494,31 +687,29 @@ pub async fn ensure_cli(progress: &(dyn Fn(String, u8) + Sync)) -> Result<PathBu
             r.tag_name.starts_with("launcher@") && r.assets.iter().any(|a| a.name == asset)
         }),
         Err(e) => {
-            return existing.ok_or_else(|| {
+            if let Some(cli) = existing {
+                return Ok(cli);
+            }
+            // GitHub antwortet nicht: dieselben signierten Werkzeuge vom Ausweich-Server
+            tracing::warn!("Horizon tools unreachable on GitHub ({e}), using the mirror");
+            let from_mirror = match download_mirror_bundle("Horizon-Werkzeuge", progress).await {
+                Ok(bundle) => install_cli_from_bundle(&bundle).await,
+                Err(mirror) => Err(mirror),
+            };
+            return from_mirror.map_err(|mirror| {
                 format!(
-                    "Native Mods können gerade nicht gebaut werden: Die Werkzeuge dafür kommen von Horizons \
-                     GitHub-Projekt, das nicht erreichbar ist ({e}). Schalte die nativen Mods aus, um ohne \
-                     sie zu spielen, oder versuche es später erneut."
+                    "Native Mods können gerade nicht gebaut werden: Die Werkzeuge dafür sind weder auf \
+                     Horizons GitHub-Projekt ({e}) noch auf dem Ausweich-Server ({mirror}) erreichbar. \
+                     Schalte die nativen Mods aus, um ohne sie zu spielen, oder versuche es später erneut."
                 )
-            })
+            });
         }
     };
     *CLI_CHECK.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
     let Some(release) = release else {
         return existing.ok_or_else(|| "Kein Horizon-Launcher-Release gefunden".to_string());
     };
-    let folder: String = release
-        .tag_name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '.' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let dest = tools_dir().join(&folder);
+    let dest = cli_dir(&release.tag_name);
     if dest.join(COMPLETE_MARKER).is_file() {
         if let Some(cli) = find_cli(&dest) {
             return Ok(cli);
@@ -533,8 +724,27 @@ pub async fn ensure_cli(progress: &(dyn Fn(String, u8) + Sync)) -> Result<PathBu
         progress,
     )
     .await?;
-    std::fs::write(dest.join(COMPLETE_MARKER), &release.tag_name).map_err(|e| e.to_string())?;
-    // Ältere Versionen aufräumen
+    finish_cli_install(&dest, &release.tag_name)
+}
+
+/// Ordner einer Version der Kommandozeile (`launcher@0.2.108` → `launcher-0.2.108`).
+fn cli_dir(tag: &str) -> PathBuf {
+    let folder: String = tag
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    tools_dir().join(folder)
+}
+
+/// Markiert die entpackte Kommandozeile als fertig und räumt ältere Versionen auf.
+fn finish_cli_install(dest: &Path, tag: &str) -> Result<PathBuf, String> {
+    std::fs::write(dest.join(COMPLETE_MARKER), tag).map_err(|e| e.to_string())?;
     if let Ok(entries) = std::fs::read_dir(tools_dir()) {
         for entry in entries.filter_map(|e| e.ok()) {
             if entry.path() != dest {
@@ -542,7 +752,38 @@ pub async fn ensure_cli(progress: &(dyn Fn(String, u8) + Sync)) -> Result<PathBu
             }
         }
     }
-    find_cli(&dest).ok_or_else(|| "horizon-launcher fehlt im Release".to_string())
+    find_cli(dest).ok_or_else(|| "horizon-launcher fehlt im Release".to_string())
+}
+
+/// Kommandozeile aus dem Offline-Paket des Ausweich-Servers – geprüft gegen ihren signierten
+/// `SHA256SUMS` wie ein GitHub-Release.
+async fn install_cli_from_bundle(bundle: &MirrorBundle) -> Result<PathBuf, String> {
+    let asset = cli_asset().ok_or("Native Horizon-Mods gibt es für dieses System nicht")?;
+    let tag = bundle
+        .launcher_tag()
+        .ok_or("Version der Horizon-Werkzeuge im Paket unbekannt")?;
+    let read = |name: &str| {
+        bundle
+            .file(name)
+            .and_then(|path| std::fs::read(path).ok())
+            .ok_or_else(|| format!("{name} fehlt im Paket des Ausweich-Servers"))
+    };
+    let sums = read("launcher-SHA256SUMS")?;
+    let signature = read("launcher-SHA256SUMS.sig")?;
+    if !verify_checksums(&sums, &String::from_utf8_lossy(&signature), &tag) {
+        return Err("Die Signatur der Horizon-Werkzeuge ist ungültig".into());
+    }
+    let expected = expected_sha256(&String::from_utf8_lossy(&sums), asset)
+        .ok_or("Die Werkzeuge fehlen in SHA256SUMS")?;
+    let archive = bundle
+        .file(asset)
+        .ok_or_else(|| format!("{asset} fehlt im Paket des Ausweich-Servers"))?;
+    if file_sha256(&archive).await? != expected {
+        return Err("Prüfsumme der Horizon-Werkzeuge stimmt nicht".into());
+    }
+    let dest = cli_dir(&tag);
+    unpack(&archive, &dest).await?;
+    finish_cli_install(&dest, &tag)
 }
 
 fn single_subdir(dir: &Path) -> Option<PathBuf> {
@@ -795,5 +1036,41 @@ aa9bf9383ae4e926d5f9c2ca8be997e843a6cf590fc3c8c04162a26718adeabd  horizon-source
         );
         assert_eq!(id, "nightly-2026-11-13-9f42064");
         assert!(build_id("Nightly 2026-11-14 · a", "abcdef0") > id);
+    }
+
+    #[test]
+    fn reads_the_tools_version_of_a_mirror_bundle() {
+        let readme = "Horizon Temporary Offline Bundle (Launcher 0.2.108 + nightly-2026-11-22-f1bb66f)";
+        assert_eq!(launcher_tag_in(readme).as_deref(), Some("launcher@0.2.108"));
+        assert_eq!(launcher_tag_in("Launcher version unknown"), None);
+    }
+
+    /// Prüft den Nightly des Ausweich-Servers gegen Horizons Schlüssel.
+    #[tokio::test]
+    #[ignore = "braucht Internet"]
+    async fn mirror_nightly_is_signed() {
+        let latest = latest_from_mirror().await.unwrap();
+        assert!(latest.id.starts_with("nightly-20"), "{}", latest.id);
+        assert!(matches!(latest.source, BuildSource::Mirror { ref sha256 } if sha256.len() == 64));
+    }
+
+    /// Lädt das Offline-Paket und installiert daraus die Werkzeuge (in einen eigenen Ordner).
+    #[tokio::test]
+    #[ignore = "braucht Internet, lädt ~100 MB"]
+    async fn mirror_bundle_tools_are_signed() {
+        let bundle = download_mirror_bundle("Test", &|_, _| {}).await.unwrap();
+        let tag = bundle.launcher_tag().unwrap();
+        let sums = std::fs::read(bundle.file("launcher-SHA256SUMS").unwrap()).unwrap();
+        let signature = std::fs::read_to_string(bundle.file("launcher-SHA256SUMS.sig").unwrap()).unwrap();
+        assert!(verify_checksums(&sums, &signature, &tag));
+        let game_sums = std::fs::read(bundle.file("game-SHA256SUMS").unwrap()).unwrap();
+        let game_signature = std::fs::read_to_string(bundle.file("game-SHA256SUMS.sig").unwrap()).unwrap();
+        assert!(verify_checksums(&game_sums, &game_signature, RELEASE_TAG));
+        let latest = latest_from_mirror().await.unwrap();
+        let BuildSource::Mirror { sha256 } = latest.source else {
+            unreachable!()
+        };
+        let archive = bundle.file(platform_asset().unwrap()).unwrap();
+        assert_eq!(file_sha256(&archive).await.unwrap(), sha256);
     }
 }

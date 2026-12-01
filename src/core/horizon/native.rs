@@ -191,6 +191,16 @@ pub async fn ensure_build(game_dir: &Path, base: &str) -> Result<Option<PathBuf>
         .ok();
         outcome = run_native_build(&cli, game_dir, base).await?;
     }
+    if !outcome.status.success() && all_left_out(&mods, &outcome.left_out) {
+        // Kein Mod passt zum Build: Horizon baut dann nichts – gespielt wird ohne sie, wie im
+        // Horizon-Launcher (die Mods bleiben installiert)
+        crate::core::minecraft::add_launch_warning(format!(
+            "Diese nativen Mods passen nicht zum aktuellen Horizon-Build und wurden weggelassen: {} – \
+             das Spiel startet ohne sie, bis ihre Autoren eine passende Version veröffentlichen.",
+            outcome.left_out.join(", ")
+        ));
+        return Ok(None);
+    }
     if !outcome.status.success() {
         let reason = outcome.last_lines.join("\n");
         return Err(format!(
@@ -230,6 +240,27 @@ struct BuildOutcome {
     status: std::process::ExitStatus,
     stdout: String,
     last_lines: Vec<String>,
+    /// Mods, die Horizon als unpassend für diesen Build weggelassen hat
+    left_out: Vec<String>,
+}
+
+/// `<id> was left out of this build: …` / `<id> doesn't fit this game.`
+fn left_out_mod(line: &str) -> Option<String> {
+    let line = line.trim();
+    let line = line.strip_prefix("error: ").unwrap_or(line);
+    let (id, _) = line
+        .split_once(" was left out of this build")
+        .or_else(|| line.split_once(" doesn't fit this game"))?;
+    (!id.is_empty() && !id.contains(char::is_whitespace)).then(|| id.to_string())
+}
+
+/// Hat Horizon jeden eingeschalteten nativen Mod weggelassen?
+fn all_left_out(mods: &[PathBuf], left_out: &[String]) -> bool {
+    !mods.is_empty()
+        && mods.iter().all(|path| {
+            path.file_stem()
+                .is_some_and(|stem| left_out.iter().any(|id| stem == id.as_str()))
+        })
 }
 
 impl BuildOutcome {
@@ -248,6 +279,12 @@ async fn run_native_build(cli: &Path, game_dir: &Path, base: &str) -> Result<Bui
         .args(["native-build", "--trust-native-code", "--version", base])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Solange Horizons GitHub-Projekt fehlt, kommt das SDK vom Ausweich-Server; seine
+    // Signatur prüft das Horizon-Werkzeug dabei wie bei einem Release
+    if let Some(sdk_base) = super::mirror::sdk_base().await {
+        tracing::info!("GitHub unreachable, native build uses the SDK from {}", sdk_base);
+        command.env("HORIZON_SDK_BASE", sdk_base);
+    }
     tokio::task::spawn_blocking(move || {
         let mut child = command
             .spawn()
@@ -265,6 +302,7 @@ async fn run_native_build(cli: &Path, game_dir: &Path, base: &str) -> Result<Bui
             text
         });
         let mut last_lines: Vec<String> = Vec::new();
+        let mut left_out: Vec<String> = Vec::new();
         let mut last_label = String::new();
         if let Some(err) = child.stderr.take() {
             for line in BufReader::new(err).lines().map_while(Result::ok) {
@@ -280,6 +318,9 @@ async fn run_native_build(cli: &Path, game_dir: &Path, base: &str) -> Result<Bui
                     }
                     None if !line.trim().is_empty() => {
                         tracing::warn!("[horizon native-build] {}", line);
+                        if let Some(id) = left_out_mod(&line).filter(|id| !left_out.contains(id)) {
+                            left_out.push(id);
+                        }
                         last_lines.push(line);
                         if last_lines.len() > 8 {
                             last_lines.remove(0);
@@ -295,6 +336,7 @@ async fn run_native_build(cli: &Path, game_dir: &Path, base: &str) -> Result<Bui
             status,
             stdout,
             last_lines,
+            left_out,
         })
     })
     .await
@@ -383,5 +425,44 @@ mod tests {
         text.split_whitespace()
             .find(|word| word.starts_with("native-"))
             .map(String::from)
+    }
+
+    #[test]
+    fn recognizes_left_out_mods() {
+        let line = "error: wayfarer_stones_native was left out of this build: It was made for another Horizon version";
+        assert_eq!(left_out_mod(line).as_deref(), Some("wayfarer_stones_native"));
+        assert_eq!(
+            left_out_mod("wayfarer_stones_native doesn't fit this game.").as_deref(),
+            Some("wayfarer_stones_native")
+        );
+        assert_eq!(left_out_mod("The game will be built without x, which stays installed."), None);
+
+        let mods = vec![PathBuf::from("horizon-native-mods/wayfarer_stones_native.hmod")];
+        assert!(all_left_out(&mods, &["wayfarer_stones_native".into()]));
+        let more = vec![mods[0].clone(), PathBuf::from("horizon-native-mods/create.hmod")];
+        assert!(!all_left_out(&more, &["wayfarer_stones_native".into()]));
+        assert!(!all_left_out(&[], &[]));
+    }
+
+    /// Echter Bau eines nativen Mods (lädt beim ersten Mal Rust, dauert 20–30 Minuten).
+    /// `cargo test --bin Lion-Launcher live_native_build -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "baut native Mods, braucht Internet und viel Zeit"]
+    async fn live_native_build() {
+        tracing_subscriber::fmt().with_test_writer().try_init().ok();
+        let dir = std::env::temp_dir().join("lion-native-build-test");
+        std::fs::remove_dir_all(&dir).ok();
+        registry::install(&dir, "wayfarer_stones_native", None)
+            .await
+            .unwrap();
+        let base = build::installed_builds().into_iter().next().unwrap();
+        match ensure_build(&dir, &base).await.unwrap() {
+            Some(exe) => {
+                println!("built {}", exe.display());
+                assert!(exe.is_file());
+            }
+            None => println!("ohne native Mods gestartet (weggelassen)"),
+        }
+        std::fs::remove_dir_all(dir).ok();
     }
 }
