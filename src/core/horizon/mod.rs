@@ -17,6 +17,7 @@
 //! Antwortet Horizons GitHub-Projekt nicht, springt ein Ausweich-Server ein ([`mirror`]).
 
 pub mod build;
+mod leases;
 pub mod mirror;
 pub mod native;
 pub mod registry;
@@ -335,6 +336,10 @@ pub async fn launch(
     };
 
     send_launch_progress("Starte Horizon...", 97);
+    // Hat der Horizon-Launcher seine Laufzeit-Registrierung eingeschaltet, startet das Spiel nur
+    // mit registrierten Ordnern
+    leases::register(&build::launcher_home(), &program, &ready.resources, game_dir)
+        .map_err(|e| format!("Horizon-Ordner konnten nicht registriert werden: {e}"))?;
     let mut command = Command::new(&program);
     let mut push = |option: &str, value: Option<&std::ffi::OsStr>| {
         if ready.client.supports(option) {
@@ -379,7 +384,6 @@ pub async fn launch(
 
     let pid = child.id();
     tracing::info!("Horizon {} gestartet mit PID {}", ready.build_id, pid);
-    register_running_process(&profile.id, pid);
 
     if let Some(stdout) = child.stdout.take() {
         std::thread::spawn(move || {
@@ -388,16 +392,58 @@ pub async fn launch(
             }
         });
     }
-    let stderr = child.stderr.take();
-    let profile_id = profile.id.clone();
-    std::thread::spawn(move || {
-        let mut last_line = String::new();
-        if let Some(stderr) = stderr {
+    let stderr_lines = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+    let stderr_reader = child.stderr.take().map(|stderr| {
+        let lines = stderr_lines.clone();
+        std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 tracing::warn!("[Horizon] {}", line);
-                last_line = line;
+                if let Ok(mut lines) = lines.lock() {
+                    lines.push(line);
+                    if lines.len() > 20 {
+                        lines.remove(0);
+                    }
+                }
+            }
+        })
+    });
+
+    // Bricht das Spiel gleich beim Start ab (z.B. eine Weigerung wie „isn't registered by the
+    // launcher“), soll sein Grund in der Oberfläche stehen und nicht nur im Log
+    for _ in 0..20 {
+        match child.try_wait() {
+            Ok(Some(status)) if !status.success() => {
+                if let Some(reader) = stderr_reader {
+                    reader.join().ok();
+                }
+                let reason = stderr_lines
+                    .lock()
+                    .ok()
+                    .and_then(|lines| lines.iter().rev().find(|l| !l.trim().is_empty()).cloned())
+                    .map(|line| line.trim_start_matches("Horizon: ").to_string())
+                    .unwrap_or_else(|| format!("Exit-Code {:?}", status.code()));
+                return Err(format!("Horizon hat sich beim Start sofort beendet: {reason}"));
+            }
+            Ok(Some(_)) => break,
+            Ok(None) => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(e) => {
+                tracing::warn!("Horizon status unknown: {}", e);
+                break;
             }
         }
+    }
+    register_running_process(&profile.id, pid);
+
+    let profile_id = profile.id.clone();
+    std::thread::spawn(move || {
+        if let Some(reader) = stderr_reader {
+            reader.join().ok();
+        }
+        let last_line = stderr_lines
+            .lock()
+            .ok()
+            .and_then(|lines| lines.last().cloned())
+            .unwrap_or_default();
         match child.wait() {
             Ok(status) if status.success() => tracing::info!("Horizon (PID {}) beendet", pid),
             // 1 = Fehler, 101 = Absturz: die letzte Zeile nennt den Crash-Report
