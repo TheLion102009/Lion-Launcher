@@ -508,20 +508,109 @@ fn classpath_separator() -> &'static str {
     }
 }
 
-/// JVM-Flags für einen Client-Start: Standard-Flags plus `Profile::java_args`.
+/// JVM-Flags für einen Client-Start: Standard-Flags, GC-Wahl und `Profile::java_args`.
 ///
-/// Die Regeln (GC-Konflikte, Säuberung, Speicher aus `memory_mb`) stehen in
-/// [`jvm_args::build_jvm_flags`].
-pub(super) fn client_jvm_flags(profile: &Profile, java_version: u32, memory_mb: u32) -> Vec<String> {
-    let os_name = std::env::consts::OS; // "linux", "windows", "macos"
-    let flags = jvm_args::build_jvm_flags(
-        os_name,
-        java_version,
+/// Fragt Java-Version, Kerne und RAM ab, plant die Startversuche
+/// ([`jvm_args::plan_jvm_flags`]) und prüft jeden Versuch per Trockenlauf
+/// `java <flags> -version`. Scheitern alle, bleiben die bisherigen Standard-Flags.
+/// Die Regeln selbst stehen in [`jvm_args`].
+///
+/// `java_bin` muss `java` sein (nicht `javaw`), damit stderr lesbar ist.
+pub(super) async fn client_jvm_flags(
+    profile: &Profile,
+    java_bin: &str,
+    required_java: u32,
+    memory_mb: u32,
+) -> Vec<String> {
+    let env = client_launch_env(java_bin, required_java, memory_mb).await;
+    let plan = jvm_args::plan_jvm_flags(&env, profile.java_args.as_deref());
+
+    let mut outcomes = Vec::new();
+    let resolved = loop {
+        match jvm_args::next_step(&plan, &outcomes) {
+            jvm_args::Step::DryRun(args) => {
+                tracing::info!("Java-Trockenlauf: {} {}", java_bin, args.join(" "));
+                let outcome = dry_run_java(java_bin, args, &profile.game_dir).await;
+                tracing::info!("Java-Trockenlauf-Ergebnis: {:?}", outcome);
+                outcomes.push(outcome);
+            }
+            jvm_args::Step::Done(resolved) => break resolved,
+        }
+    };
+
+    for warning in &resolved.warnings {
+        tracing::warn!("{}", warning);
+        add_launch_warning(warning.clone());
+    }
+    tracing::info!("GC: {}", resolved.gc_label);
+    tracing::info!("JVM-Flags: {}", resolved.flags.join(" "));
+    resolved.flags
+}
+
+/// Fakten für die GC-Wahl: echte Java-Version, physische Kerne, System-RAM.
+/// Was sich nicht ermitteln lässt, bleibt `None` (→ kein Auto-ZGC).
+async fn client_launch_env(java_bin: &str, required_java: u32, memory_mb: u32) -> jvm_args::LaunchEnv {
+    let actual_java = MinecraftLauncher::java_major_version(java_bin).await;
+    let (physical_cores, total_ram_mb) = tokio::task::spawn_blocking(|| {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        let total_mb = sys.total_memory() / 1024 / 1024;
+        // Nur physische Kerne; kein Rückfall auf logische Threads.
+        (sys.physical_core_count(), (total_mb > 0).then_some(total_mb))
+    })
+    .await
+    .unwrap_or((None, None));
+
+    jvm_args::LaunchEnv {
+        os: std::env::consts::OS, // "linux", "windows", "macos"
+        required_java,
+        actual_java: (actual_java > 0).then_some(actual_java),
         memory_mb,
-        profile.java_args.as_deref(),
-    );
-    tracing::info!("JVM-Flags: {}", flags.join(" "));
-    flags
+        physical_cores,
+        total_ram_mb,
+    }
+}
+
+/// Startet `java <args>` mit Zeitlimit und liefert nur das Ergebnis.
+/// Die Entscheidung, was daraus folgt, trifft [`jvm_args::resolve_jvm_flags`].
+async fn dry_run_java(java_bin: &str, args: &[String], cwd: &Path) -> jvm_args::DryRunOutcome {
+    use jvm_args::DryRunOutcome;
+
+    let mut cmd = tokio::process::Command::new(java_bin);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .hide_console_window();
+    // Gleiches Arbeitsverzeichnis wie beim echten Start (relative Pfade in -javaagent usw.)
+    if cwd.is_dir() {
+        cmd.current_dir(cwd);
+    }
+
+    let child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            return DryRunOutcome::Failed {
+                exit_code: None,
+                stderr: format!("Java konnte nicht gestartet werden: {e}"),
+            }
+        }
+    };
+
+    // Bei Timeout wird `child` mit dem Future verworfen und dank kill_on_drop beendet.
+    match tokio::time::timeout(jvm_args::DRY_RUN_TIMEOUT, child.wait_with_output()).await {
+        Err(_) => DryRunOutcome::TimedOut,
+        Ok(Err(e)) => DryRunOutcome::Failed {
+            exit_code: None,
+            stderr: e.to_string(),
+        },
+        Ok(Ok(output)) if output.status.success() => DryRunOutcome::Passed,
+        Ok(Ok(output)) => DryRunOutcome::Failed {
+            exit_code: output.status.code(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        },
+    }
 }
 
 fn split_classpath_entries(classpath: &str) -> Vec<String> {
@@ -969,7 +1058,7 @@ impl MinecraftLauncher {
         let memory_mb = profile.memory_mb.unwrap_or(4096);
         let token = access_token.unwrap_or("0");
 
-        let jvm_flags = client_jvm_flags(profile, required_java, memory_mb);
+        let jvm_flags = client_jvm_flags(profile, &java_path, required_java, memory_mb).await;
         let mut cmd = neoforge::build_launch_command(
             &installation,
             &java_path,
@@ -1314,6 +1403,7 @@ maxThreads = -1
         Self::patch_game_options(game_dir).await;
 
         let memory_mb = profile.memory_mb.unwrap_or(4096);
+        let jvm_flags = client_jvm_flags(profile, &java_path, required_java, memory_mb).await;
         let token = access_token.unwrap_or("0");
         let user_type = if access_token.is_some() && token != "0" {
             "msa"
@@ -1435,8 +1525,8 @@ maxThreads = -1
         }
         // ────────────────────────────────────────────────────────────────────────
 
-        // === BASIS JVM-ARGUMENTE (plattform-optimiert + Profil-Argumente) ===
-        cmd.args(client_jvm_flags(profile, required_java, memory_mb));
+        // === BASIS JVM-ARGUMENTE (plattform-optimiert + geprüfte Profil-Argumente) ===
+        cmd.args(&jvm_flags);
         // Beide Properties setzen: LWJGL im Forge SECURE-BOOTSTRAP ModuleLayer
         // ignoriert java.library.path und liest stattdessen org.lwjgl.librarypath
         cmd.arg(format!("-Djava.library.path={}", natives_dir.display()));
@@ -1838,6 +1928,8 @@ maxThreads = -1
         };
 
         let memory_mb = profile.memory_mb.unwrap_or(4096);
+        // Trockenlauf mit java (nicht javaw), damit stderr lesbar ist
+        let jvm_flags = client_jvm_flags(profile, &java_path, required_java, memory_mb).await;
         let loader = &profile.loader.loader;
 
         // logs/ Verzeichnis sicherstellen für eigenen Log-Datei
@@ -1870,8 +1962,8 @@ maxThreads = -1
         }
         // ────────────────────────────────────────────────────────────────────────
 
-        // JVM-Flags: Xmx/Xms + G1GC-Tuning oder Profil-GC + OS-spezifische Flags + Profil-Argumente
-        cmd.args(client_jvm_flags(profile, required_java, memory_mb));
+        // JVM-Flags: Xmx/Xms + G1GC-Tuning oder Profil-GC + OS-spezifische Flags + geprüfte Profil-Argumente
+        cmd.args(&jvm_flags);
         // java.library.path: Standard-JVM-Pfad für native Bibliotheken (alle Versionen)
         cmd.arg(format!("-Djava.library.path={}", natives_dir.display()));
         // org.lwjgl.librarypath: LWJGL 3.3.2+ bevorzugt diese Property gegenüber java.library.path.
