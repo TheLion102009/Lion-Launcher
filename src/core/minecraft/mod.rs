@@ -2,6 +2,7 @@
 
 mod forge;
 mod installer;
+pub(crate) mod jvm_args;
 mod neoforge;
 pub mod worlds;
 
@@ -507,52 +508,19 @@ fn classpath_separator() -> &'static str {
     }
 }
 
-/// Erzeugt plattform-optimierte JVM Performance-Flags basierend auf OS und Java-Version.
+/// JVM-Flags für einen Client-Start: Standard-Flags plus `Profile::java_args`.
 ///
-/// Folgt dem Ansatz von Prism/Modrinth Launcher mit plattform-konditionalen Flags:
-/// - G1GC mit Tuning-Flags für alle Plattformen (wie Prism)
-/// - `-XX:+AlwaysPreTouch` nur auf Linux/macOS (auf Windows unnötig, erhöht Startzeit)
-/// - `-XX:HeapDumpPath=...` nur auf Windows (Mojang-Konvention)
-/// - `-XX:+UseStringDeduplication` ab Java 17 für bessere Speichernutzung
-///
-/// # Parameter
-/// - `os`: Betriebssystem ("linux", "windows", "macos") via `std::env::consts::OS`
-/// - `java_version`: Java-Major-Version (8, 17, 21, …)
-/// - `memory_mb`: Heap-Größe in Megabyte
-pub(super) fn get_jvm_flags(os: &str, java_version: u32, memory_mb: u32) -> Vec<String> {
-    let mut flags = vec![
-        format!("-Xmx{}M", memory_mb),
-        format!("-Xms{}M", memory_mb / 2),
-        "-XX:+UnlockExperimentalVMOptions".to_string(),
-        "-XX:+UseG1GC".to_string(),
-        "-XX:G1NewSizePercent=20".to_string(),
-        "-XX:G1ReservePercent=20".to_string(),
-        "-XX:MaxGCPauseMillis=50".to_string(),
-        "-XX:G1HeapRegionSize=32M".to_string(),
-        "-Dfile.encoding=UTF-8".to_string(),
-    ];
-
-    // AlwaysPreTouch: Reserviert physischen RAM beim Start → weniger GC-Jitter im Spiel.
-    // Auf Windows unnötig (Windows Page-File-Management ist anders) und erhöht die Startzeit.
-    if os != "windows" {
-        flags.push("-XX:+AlwaysPreTouch".to_string());
-    }
-
-    // Windows-spezifisch: Heap-Dump-Pfad der Mojang-Launcher-Konvention.
-    // Verhindert Crash-Dump-Dateien im aktuellen Arbeitsverzeichnis.
-    if os == "windows" {
-        flags.push(
-            "-XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump"
-                .to_string(),
-        );
-    }
-
-    // String-Deduplizierung ab Java 17: spart Heap-Speicher durch G1-interne Dedup-Threads.
-    // Nur sinnvoll ab Java 17 (stabil) und bei ausreichend RAM.
-    if java_version >= 17 && memory_mb >= 2048 {
-        flags.push("-XX:+UseStringDeduplication".to_string());
-    }
-
+/// Die Regeln (GC-Konflikte, Säuberung, Speicher aus `memory_mb`) stehen in
+/// [`jvm_args::build_jvm_flags`].
+pub(super) fn client_jvm_flags(profile: &Profile, java_version: u32, memory_mb: u32) -> Vec<String> {
+    let os_name = std::env::consts::OS; // "linux", "windows", "macos"
+    let flags = jvm_args::build_jvm_flags(
+        os_name,
+        java_version,
+        memory_mb,
+        profile.java_args.as_deref(),
+    );
+    tracing::info!("JVM-Flags: {}", flags.join(" "));
     flags
 }
 
@@ -1001,11 +969,11 @@ impl MinecraftLauncher {
         let memory_mb = profile.memory_mb.unwrap_or(4096);
         let token = access_token.unwrap_or("0");
 
+        let jvm_flags = client_jvm_flags(profile, required_java, memory_mb);
         let mut cmd = neoforge::build_launch_command(
             &installation,
             &java_path,
-            memory_mb,
-            required_java,
+            &jvm_flags,
             game_dir,
             assets_dir,
             natives_dir,
@@ -1467,11 +1435,8 @@ maxThreads = -1
         }
         // ────────────────────────────────────────────────────────────────────────
 
-        // === BASIS JVM-ARGUMENTE (plattform-optimiert) ===
-        let os_name = std::env::consts::OS; // "linux", "windows", "macos"
-        for flag in get_jvm_flags(os_name, required_java, memory_mb) {
-            cmd.arg(flag);
-        }
+        // === BASIS JVM-ARGUMENTE (plattform-optimiert + Profil-Argumente) ===
+        cmd.args(client_jvm_flags(profile, required_java, memory_mb));
         // Beide Properties setzen: LWJGL im Forge SECURE-BOOTSTRAP ModuleLayer
         // ignoriert java.library.path und liest stattdessen org.lwjgl.librarypath
         cmd.arg(format!("-Djava.library.path={}", natives_dir.display()));
@@ -1905,11 +1870,8 @@ maxThreads = -1
         }
         // ────────────────────────────────────────────────────────────────────────
 
-        // Plattform-optimierte JVM-Flags (Xmx/Xms + G1GC-Tuning + OS-spezifische Flags)
-        let os_name = std::env::consts::OS; // "linux", "windows", "macos"
-        for flag in get_jvm_flags(os_name, required_java, memory_mb) {
-            cmd.arg(flag);
-        }
+        // JVM-Flags: Xmx/Xms + G1GC-Tuning oder Profil-GC + OS-spezifische Flags + Profil-Argumente
+        cmd.args(client_jvm_flags(profile, required_java, memory_mb));
         // java.library.path: Standard-JVM-Pfad für native Bibliotheken (alle Versionen)
         cmd.arg(format!("-Djava.library.path={}", natives_dir.display()));
         // org.lwjgl.librarypath: LWJGL 3.3.2+ bevorzugt diese Property gegenüber java.library.path.

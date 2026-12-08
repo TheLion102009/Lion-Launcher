@@ -77,11 +77,9 @@ pub async fn update_profile(
     }
 
     if let Some(java_args) = updates.get("java_args").and_then(|v| v.as_array()) {
-        let args: Vec<String> = java_args
-            .iter()
-            .filter_map(|a| a.as_str())
-            .map(|s| s.to_string())
-            .collect();
+        let raw: Vec<&str> = java_args.iter().filter_map(|a| a.as_str()).collect();
+        // Zeilenumbrüche/Whitespace säubern, leere Einträge verwerfen
+        let args = crate::core::minecraft::jvm_args::sanitize_java_args(&raw);
         profile.java_args = if args.is_empty() { None } else { Some(args) };
     }
 
