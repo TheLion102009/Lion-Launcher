@@ -2348,7 +2348,7 @@ async function saveProfileSettingsFromModal(profileId, silent = false) {
             loader: selectedLoader,
             loader_version: selectedLoaderVersion,
             memory_mb: parseInt(memoryInput.value) || 4096,
-            java_args: javaArgsTextarea?.value.split(' ').filter(a => a.trim()) || [],
+            java_args: javaArgsTextarea?.value.split(/\s+/).filter(a => a) || [],
             icon_path: selectedProfileIcon || null
         };
 
