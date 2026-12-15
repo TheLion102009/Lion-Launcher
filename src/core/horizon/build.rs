@@ -61,6 +61,9 @@ fn game_version(id: &str) -> String {
 
 /// Vorbereitete Ressourcen eines Builds – dort, wo auch der Horizon-Launcher sie erwartet.
 pub fn resources_dir(id: &str) -> PathBuf {
+    // Eine importierte Spielversion spielt mit den Spieldateien ihrer Grundlage
+    let id = base_of(id).unwrap_or_else(|| id.to_string());
+    let id = id.as_str();
     build_dir(id)
         .join(".local")
         .join("horizon-client")
@@ -117,12 +120,16 @@ pub fn migrate_legacy_layout() {
     std::fs::remove_dir_all(horizon_dir().join("resources")).ok();
 }
 
-pub fn client_binary(id: &str) -> PathBuf {
-    build_dir(id).join(if cfg!(windows) {
+fn client_file_name() -> &'static str {
+    if cfg!(windows) {
         "horizon-client.exe"
     } else {
         "horizon-client"
-    })
+    }
+}
+
+pub fn client_binary(id: &str) -> PathBuf {
+    build_dir(id).join(client_file_name())
 }
 
 pub fn prepare_binary(id: &str) -> PathBuf {
@@ -272,7 +279,8 @@ async fn latest_from_mirror() -> Result<LatestBuild, String> {
     })
 }
 
-/// Installierte Builds, neuester zuerst.
+/// Installierte Builds, neuester zuerst. Native Bauten (`native-…`) zählen nicht dazu: der
+/// Horizon-Launcher kopiert für sie den ganzen Grund-Build samt unserem Marker.
 pub fn installed_builds() -> Vec<String> {
     let mut ids: Vec<String> = std::fs::read_dir(builds_dir())
         .map(|entries| {
@@ -280,6 +288,7 @@ pub fn installed_builds() -> Vec<String> {
                 .filter_map(|e| e.ok())
                 .filter(|e| e.path().join(COMPLETE_MARKER).is_file())
                 .filter_map(|e| e.file_name().to_str().map(String::from))
+                .filter(|id| !id.starts_with("native-"))
                 .collect()
         })
         .unwrap_or_default();
@@ -482,19 +491,28 @@ async fn unpack(archive: &Path, dest: &Path) -> Result<(), String> {
 
 // ── Ausweich-Server ──────────────────────────────────────────────────────────
 
-/// Entpacktes Offline-Paket des Ausweich-Servers; wird gelöscht, wenn es nicht mehr gebraucht
-/// wird. Es enthält die offiziellen Archive mit ihren signierten Prüfsummen unter `assets/`.
-struct MirrorBundle {
+/// Entpacktes Archiv in einem Arbeitsordner (Offline-Paket des Ausweich-Servers oder ein
+/// importierter Build); wird gelöscht, wenn es nicht mehr gebraucht wird. Das Offline-Paket
+/// enthält die offiziellen Archive mit ihren signierten Prüfsummen unter `assets/`.
+struct Unpacked {
     dir: PathBuf,
 }
 
-impl Drop for MirrorBundle {
+impl Drop for Unpacked {
     fn drop(&mut self) {
         std::fs::remove_dir_all(&self.dir).ok();
     }
 }
 
-impl MirrorBundle {
+impl Unpacked {
+    async fn extract(archive: &Path, dir: PathBuf) -> Result<Self, String> {
+        let (archive, dir_for_task) = (archive.to_path_buf(), dir.clone());
+        let extracted = tokio::task::spawn_blocking(move || extract(&archive, &dir_for_task)).await;
+        let unpacked = Self { dir };
+        extracted.map_err(|e| e.to_string())??;
+        Ok(unpacked)
+    }
+
     fn file(&self, name: &str) -> Option<PathBuf> {
         walkdir::WalkDir::new(&self.dir)
             .max_depth(4)
@@ -525,7 +543,7 @@ fn launcher_tag_in(text: &str) -> Option<String> {
 async fn download_mirror_bundle(
     label: &str,
     progress: &(dyn Fn(String, u8) + Sync),
-) -> Result<MirrorBundle, String> {
+) -> Result<Unpacked, String> {
     let name = super::mirror::bundle_name()
         .ok_or("Der Ausweich-Server hat kein Paket für dieses System")?;
     let downloads = horizon_dir().join("downloads");
@@ -545,18 +563,11 @@ async fn download_mirror_bundle(
         return Err(e);
     }
     progress(format!("Entpacke {label}..."), 10);
-    let dir = downloads.join("mirror-bundle");
-    let (archive_for_task, dir_for_task) = (archive.clone(), dir.clone());
-    let extracted =
-        tokio::task::spawn_blocking(move || extract(&archive_for_task, &dir_for_task)).await;
+    let bundle = Unpacked::extract(&archive, downloads.join("mirror-bundle")).await;
     tokio::fs::remove_file(&archive).await.ok();
-    let bundle = MirrorBundle { dir };
-    extracted.map_err(|e| e.to_string())??;
-    Ok(bundle)
+    bundle
 }
 
-/// Installiert den Build aus dem Offline-Paket des Ausweich-Servers. Das Archiv darin muss die
-/// SHA-256 aus dem signierten `SHA256SUMS` haben, sonst wird nichts entpackt.
 async fn install_from_mirror(
     asset_name: &str,
     sha256: &str,
@@ -584,7 +595,6 @@ async fn install_from_mirror(
     Ok(())
 }
 
-/// Lädt, prüft und entpackt den Build. Liefert seine ID.
 pub async fn install(
     latest: &LatestBuild,
     progress: &(dyn Fn(String, u8) + Sync),
@@ -757,7 +767,7 @@ fn finish_cli_install(dest: &Path, tag: &str) -> Result<PathBuf, String> {
 
 /// Kommandozeile aus dem Offline-Paket des Ausweich-Servers – geprüft gegen ihren signierten
 /// `SHA256SUMS` wie ein GitHub-Release.
-async fn install_cli_from_bundle(bundle: &MirrorBundle) -> Result<PathBuf, String> {
+async fn install_cli_from_bundle(bundle: &Unpacked) -> Result<PathBuf, String> {
     let asset = cli_asset().ok_or("Native Horizon-Mods gibt es für dieses System nicht")?;
     let tag = bundle
         .launcher_tag()
@@ -853,6 +863,15 @@ fn remove_old_builds(current: &str) {
         .filter(|id| id != current)
         .take(1)
         .chain(std::iter::once(current.to_string()))
+        .chain(pinned_builds())
+        // Importierte Spielversionen verwaltet der Spieler selbst
+        .chain(installed_builds().into_iter().filter(|id| id.starts_with("import-")))
+        .collect();
+    // … und mit ihnen die Builds, deren Spieldateien sie nutzen
+    let keep: Vec<String> = keep
+        .iter()
+        .filter_map(|id| base_of(id))
+        .chain(keep.iter().cloned())
         .collect();
     let removed: Vec<String> = installed_builds()
         .into_iter()
@@ -874,6 +893,493 @@ fn remove_old_builds(current: &str) {
             std::fs::remove_dir_all(entry.path()).ok();
         }
     }
+}
+
+// ── Builds wählen und importieren ────────────────────────────────────────────
+
+/// Markiert einen importierten Build, dessen Herkunft keine Signatur bestätigt.
+const UNVERIFIED_MARKER: &str = ".lion-unverified";
+/// Fehlerkennung: der Build ist nicht signiert prüfbar und braucht die Zustimmung des Spielers.
+pub const UNSIGNED_BUILD: &str = "UNSIGNED_BUILD";
+
+static IMPORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Ein installierter Build zur Auswahl im Profil.
+#[derive(Debug, Clone, Serialize)]
+pub struct InstalledBuild {
+    pub id: String,
+    pub name: String,
+    /// Mit Horizons Schlüssel geprüft (alles außer bestätigten, unsignierten Importen)
+    pub verified: bool,
+}
+
+pub fn builds() -> Vec<InstalledBuild> {
+    installed_builds()
+        .into_iter()
+        .map(|id| InstalledBuild {
+            name: display_name(&id),
+            verified: !build_dir(&id).join(UNVERIFIED_MARKER).exists(),
+            id,
+        })
+        .collect()
+}
+
+/// Fest gewählter Build eines Profils (`loader.version`); `None` = immer der neueste.
+pub fn pinned(version: &str) -> Option<&str> {
+    let version = version.trim();
+    (!version.is_empty() && version != "latest").then_some(version)
+}
+
+/// Builds, die ein Profil fest gewählt hat – sie bleiben beim Aufräumen erhalten.
+fn pinned_builds() -> Vec<String> {
+    let Some(profiles) = std::fs::read_to_string(
+        crate::config::defaults::launcher_dir().join("profiles.json"),
+    )
+    .ok()
+    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else {
+        return Vec::new();
+    };
+    profiles["profiles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["loader"]["loader"].as_str() == Some("horizon"))
+        .filter_map(|p| p["loader"]["version"].as_str())
+        .filter_map(pinned)
+        .map(String::from)
+        .collect()
+}
+
+/// Prüft eine Datei gegen signierte Prüfsummen (`game-SHA256SUMS` aus dem Offline-Paket oder
+/// `SHA256SUMS` eines Releases, jeweils mit `.sig`): `Ok(true)` geprüft, `Ok(false)` keine
+/// Prüfsummen gefunden, `Err` bei ungültiger Signatur oder einer Datei, die nicht dazu passt.
+fn check_signed(find: impl Fn(&str) -> Option<PathBuf>, sha256: &str) -> Result<bool, String> {
+    for sums_name in ["game-SHA256SUMS", "SHA256SUMS"] {
+        let (Some(sums), Some(signature)) = (find(sums_name), find(&format!("{sums_name}.sig")))
+        else {
+            continue;
+        };
+        let sums = std::fs::read(sums).map_err(|e| e.to_string())?;
+        let signature = std::fs::read_to_string(signature).map_err(|e| e.to_string())?;
+        if !verify_checksums(&sums, &signature, RELEASE_TAG) {
+            return Err("Die Signatur der Prüfsummen ist ungültig – Import abgebrochen".into());
+        }
+        let listed = String::from_utf8_lossy(&sums).lines().any(|line| {
+            line.split_whitespace()
+                .next()
+                .is_some_and(|hash| hash.eq_ignore_ascii_case(sha256))
+        });
+        return if listed {
+            Ok(true)
+        } else {
+            Err("Das Archiv passt nicht zu den signierten Prüfsummen – Import abgebrochen".into())
+        };
+    }
+    Ok(false)
+}
+
+/// Ordnername eines importierten Builds: Nightlys wie geladene (`nightly-<datum>-<commit>`),
+/// alles andere nach der Prüfsumme des Archivs.
+fn imported_id(name: &str, sha256: &str) -> String {
+    let commit = name.split_whitespace().last().unwrap_or_default();
+    let id = build_id(name, commit);
+    let nightly = name.starts_with("Nightly ")
+        && commit.len() >= 7
+        && commit.chars().all(|c| c.is_ascii_hexdigit())
+        && !id.contains("-unknown-");
+    if nightly {
+        id
+    } else {
+        format!("import-{}", &sha256[..12.min(sha256.len())])
+    }
+}
+
+/// Importiert eine Spielversion: ein gebautes Spiel (`.exe`, siehe [`import_executable`]) oder
+/// ein Archiv (Offline-Paket des Ausweich-Servers, `horizon-<system>.zip`). Ohne signierte
+/// Prüfsummen braucht es `allow_unsigned` (sonst Fehler `UNSIGNED_BUILD`).
+pub async fn import(path: &Path, allow_unsigned: bool) -> Result<InstalledBuild, String> {
+    let _guard = IMPORT_LOCK.lock().await;
+    let lower = path.to_string_lossy().to_lowercase();
+    if lower.ends_with(".zip") || lower.ends_with(".tar.gz") {
+        import_archive(path, allow_unsigned).await
+    } else {
+        import_executable(path, allow_unsigned).await
+    }
+}
+
+async fn import_archive(path: &Path, allow_unsigned: bool) -> Result<InstalledBuild, String> {
+    let asset = platform_asset().ok_or("Horizon gibt es für dieses System (noch) nicht")?;
+    let client_name = client_file_name();
+    let downloads = horizon_dir().join("downloads");
+    tokio::fs::create_dir_all(&downloads)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let outer = Unpacked::extract(path, downloads.join("import")).await?;
+    let mut inner: Option<Unpacked> = None;
+    let (sha256, verified, root) = if let Some(archive) = outer.file(asset) {
+        // Paket mit dem offiziellen Archiv und seinen Prüfsummen (Offline-Paket)
+        let sha256 = file_sha256(&archive).await?;
+        let verified = check_signed(|name| outer.file(name), &sha256)?;
+        let unpacked = Unpacked::extract(&archive, downloads.join("import-build")).await?;
+        let root = unpacked.file(client_name).and_then(|c| c.parent().map(Path::to_path_buf));
+        inner = Some(unpacked);
+        (sha256, verified, root)
+    } else {
+        // Das Archiv ist selbst der Build: Prüfsummen im selben Ordner suchen
+        let sha256 = file_sha256(path).await?;
+        let beside = |name: &str| {
+            path.parent()
+                .map(|dir| dir.join(name))
+                .filter(|p| p.is_file())
+        };
+        let verified = check_signed(beside, &sha256)?;
+        let program = outer
+            .file(client_name)
+            .or_else(|| outer.file(&program_name("horizon-official")));
+        if let Some(program) = program.filter(|p| p.parent().is_none_or(|dir| !is_full_build(dir))) {
+            return import_executable(&program, allow_unsigned).await;
+        }
+        let root = outer.file(client_name).and_then(|c| c.parent().map(Path::to_path_buf));
+        (sha256, verified, root)
+    };
+    let root = root.ok_or_else(|| format!("Im Archiv ist kein Horizon-Spiel für dieses System ({asset})"))?;
+    if !verified && !allow_unsigned {
+        return Err(format!(
+            "{UNSIGNED_BUILD}: Zu diesem Archiv gibt es keine signierten Prüfsummen – ob es wirklich von Horizon stammt, lässt sich nicht prüfen."
+        ));
+    }
+
+    let api: ClientApi = query_api(
+        &root.join(client_name),
+        &root.join(".lion-client-api.json"),
+    )
+    .await?;
+    let name = if api.horizon.trim().is_empty() {
+        path.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Importierter Build".into())
+    } else {
+        api.horizon.trim().to_string()
+    };
+    let id = imported_id(&name, &sha256);
+    if !is_installed(&id) {
+        let target = build_dir(&id);
+        if target.exists() {
+            std::fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+        }
+        std::fs::create_dir_all(builds_dir()).map_err(|e| e.to_string())?;
+        std::fs::rename(&root, &target).map_err(|e| e.to_string())?;
+        write_horizon_markers(&target)?;
+        if !verified {
+            std::fs::write(target.join(UNVERIFIED_MARKER), "").map_err(|e| e.to_string())?;
+        }
+        std::fs::write(target.join(COMPLETE_MARKER), &name).map_err(|e| e.to_string())?;
+    }
+    drop(inner);
+    drop(outer);
+    Ok(InstalledBuild {
+        name: display_name(&id),
+        verified: !build_dir(&id).join(UNVERIFIED_MARKER).exists(),
+        id,
+    })
+}
+
+/// Daten, die `horizon-prepare` im Wurzelordner des Builds erwartet (dem Ordner mit
+/// `research-lock.json`), wie sie ein Release neben die Programme legt.
+const ROOT_DATA: &[&str] = &[
+    "research-lock.json",
+    "exporters",
+    "mods",
+    "tools",
+    "crates/horizon-prepare",
+    "LICENSE",
+    "LICENSES",
+    "PLAY.txt",
+    "DXC-LICENSE-LLVM.txt",
+    "DXC-LICENSE-MS.txt",
+    "DXC-NOTICE.txt",
+];
+/// Weitere Programme eines Builds neben dem Spiel.
+const COMPANIONS: &[&str] = &["horizon-prepare", "horizon-ctl", "horizon-server"];
+
+fn program_name(base: &str) -> String {
+    format!("{base}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// Wurzelordner eines gebauten Spiels: in einem Build-Ordner liegt `research-lock.json` neben
+/// dem Programm, in einem Horizon-Quellcode ein paar Ebenen darüber (`target/release`).
+fn build_root_of(program_dir: &Path) -> Option<PathBuf> {
+    program_dir
+        .ancestors()
+        .take(4)
+        .find(|dir| dir.join("research-lock.json").is_file())
+        .map(Path::to_path_buf)
+}
+
+/// `--launch-api` eines fremden Programms – mit Zeitlimit, falls es gar kein Horizon ist.
+async fn launch_api_of(program: &Path) -> Result<ClientApi, String> {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .arg("--launch-api")
+        .current_dir(program.parent().unwrap_or(Path::new(".")))
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .hide_console_window();
+    let output = tokio::time::timeout(Duration::from_secs(30), command.output())
+        .await
+        .map_err(|_| "Das Programm antwortet nicht wie ein Horizon-Spiel".to_string())?
+        .map_err(|e| format!("Das Programm konnte nicht gestartet werden: {e}"))?;
+    let api: Option<ClientApi> = output
+        .status
+        .success()
+        .then(|| serde_json::from_slice(&output.stdout).ok())
+        .flatten();
+    api.filter(|api| !api.launch_api.is_empty() && api.supports("--resources"))
+        .ok_or_else(|| {
+            "Das ist kein Horizon-Spiel (gesucht: horizon-client oder horizon-official)".to_string()
+        })
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    for entry in walkdir::WalkDir::new(from).follow_links(false) {
+        let entry = entry.map_err(std::io::Error::other)?;
+        let Ok(relative) = entry.path().strip_prefix(from) else {
+            continue;
+        };
+        let target = to.join(relative);
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(&target)?;
+        } else if entry.file_type().is_file() {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Stellt aus einem gebauten Spiel einen Build-Ordner wie in einem Release zusammen.
+fn assemble_build(program: &Path, program_dir: &Path, root: &Path, dest: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dest)?;
+    for item in ROOT_DATA {
+        let source = root.join(item);
+        let target = dest.join(item);
+        if source.is_dir() {
+            copy_dir(&source, &target)?;
+        } else if source.is_file() {
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::copy(&source, &target)?;
+        }
+    }
+    for companion in COMPANIONS {
+        let source = program_dir.join(program_name(companion));
+        if source.is_file() && source != program {
+            std::fs::copy(&source, dest.join(program_name(companion)))?;
+        }
+    }
+    // Bibliotheken neben dem Spiel (unter Windows z.B. dxcompiler.dll)
+    for entry in std::fs::read_dir(program_dir)?.flatten() {
+        let path = entry.path();
+        let library = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "dll" | "so" | "dylib"));
+        if library && path.is_file() {
+            std::fs::copy(&path, dest.join(entry.file_name()))?;
+        }
+    }
+    // Standardbibliothek der WebAssembly-Mods: im Release neben dem Spiel, im Quellcode unter wasm-std/
+    let wasm = "horizon-wasm-std.wasm";
+    if let Some(source) = [program_dir.join(wasm), root.join("wasm-std").join(wasm)]
+        .into_iter()
+        .find(|p| p.is_file())
+    {
+        std::fs::copy(source, dest.join(wasm))?;
+    }
+    // Das gewählte Spiel zuletzt, unter dem Namen, den Launcher erwarten
+    std::fs::copy(program, dest.join(client_file_name()))?;
+    Ok(())
+}
+
+/// Kennung, die jedes Horizon-Spielprogramm trägt – daran erkennt auch der Horizon-Launcher
+/// (`import-build`) ein Spiel. Sie ist keine Echtheitsprüfung.
+const GAME_MARKER: &[u8] = b"horizon-game-executable;";
+/// Build, dessen Spieldateien (`horizon-prepare`, Daten, vorbereitete Ressourcen) eine
+/// importierte einzelne Spielversion nutzt.
+const BASE_MARKER: &str = ".lion-base";
+
+/// Grundlage einer importierten Spielversion (solange sie installiert ist).
+pub fn base_of(id: &str) -> Option<String> {
+    std::fs::read_to_string(build_dir(id).join(BASE_MARKER))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|base| !base.is_empty() && base != id && is_installed(base))
+}
+
+/// Grundlage für eine einzelne Spielversion: der neueste geladene (signierte) Nightly.
+fn newest_base() -> Option<String> {
+    installed_builds().into_iter().find(|id| {
+        id.starts_with("nightly-")
+            && base_of(id).is_none()
+            && !build_dir(id).join(UNVERIFIED_MARKER).exists()
+    })
+}
+
+/// Vollständiger Build-Ordner: Daten und `horizon-prepare` liegen neben dem Spiel.
+fn is_full_build(dir: &Path) -> bool {
+    dir.join("research-lock.json").is_file() && dir.join(program_name("horizon-prepare")).is_file()
+}
+
+/// Trägt die Datei die Kennung eines Horizon-Spiels? (liest sie, ohne sie zu starten)
+fn is_game_program(path: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut carry: Vec<u8> = Vec::new();
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(false);
+        }
+        carry.extend_from_slice(&buffer[..read]);
+        if carry.windows(GAME_MARKER.len()).any(|w| w == GAME_MARKER) {
+            return Ok(true);
+        }
+        // Das Ende behalten, falls die Kennung über zwei Blöcke reicht
+        let keep = carry.len().min(GAME_MARKER.len() - 1);
+        carry.drain(..carry.len() - keep);
+    }
+}
+
+/// Stellt eine einzelne Spielversion auf die Spieldateien einer Grundlage: alle Dateien des
+/// Grund-Builds (fest verlinkt, sonst kopiert – sie werden nie verändert), nur das Spiel ist
+/// das gewählte. Vorbereitete Ressourcen und Lions Marker bleiben bei der Grundlage.
+fn assemble_on_base(program: &Path, base: &Path, dest: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dest)?;
+    let entries = walkdir::WalkDir::new(base)
+        .min_depth(1)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            !(e.depth() == 1
+                && (name == ".local"
+                    || name.starts_with(".lion-")
+                    || name == HORIZON_MARKER
+                    || name == ".horizon-game-architecture.json"
+                    || name == client_file_name()))
+        });
+    for entry in entries {
+        let entry = entry.map_err(std::io::Error::other)?;
+        let Ok(relative) = entry.path().strip_prefix(base) else {
+            continue;
+        };
+        let target = dest.join(relative);
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(&target)?;
+        } else if entry.file_type().is_file() && std::fs::hard_link(entry.path(), &target).is_err() {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    std::fs::copy(program, dest.join(client_file_name()))?;
+    Ok(())
+}
+
+/// Importiert ein gebautes Spiel – wie `import-build` des Horizon-Launchers:
+/// - nur das Spielprogramm (`horizon-client`, `horizon-official`, z.B. aus GitHub Actions): es
+///   spielt mit den Spieldateien des neuesten installierten Nightlys;
+/// - ein vollständiger Build-Ordner oder `target/release` eines Horizon-Quellcodes (mit
+///   `horizon-prepare` daneben): er wird mit seinen eigenen Daten übernommen.
+///
+/// Ein Programm ist nie signiert – ohne `allow_unsigned` wird deshalb abgebrochen, bevor es
+/// gestartet wird (`UNSIGNED_BUILD`).
+async fn import_executable(program: &Path, allow_unsigned: bool) -> Result<InstalledBuild, String> {
+    if !program.is_file() {
+        return Err("Die gewählte Datei gibt es nicht".into());
+    }
+    let checked = program.to_path_buf();
+    let is_game = tokio::task::spawn_blocking(move || is_game_program(&checked))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    if !is_game {
+        return Err(
+            "Das ist kein Horizon-Spielprogramm – gesucht ist horizon-client.exe (bzw. horizon-official.exe)"
+                .into(),
+        );
+    }
+    let program_dir = program
+        .parent()
+        .ok_or("Ungültiger Pfad")?
+        .to_path_buf();
+    // Eigene Daten (Build-Ordner oder Quellcode), sonst die einer Grundlage
+    let root = build_root_of(&program_dir)
+        .filter(|_| program_dir.join(program_name("horizon-prepare")).is_file());
+    let base = match root {
+        Some(_) => None,
+        None => Some(newest_base().ok_or(
+            "Eine einzelne Spielversion spielt mit den Spieldateien eines installierten Horizon-Builds. \
+             Starte vorher einmal ein Horizon-Profil mit „Neuester Nightly“, damit Lion ihn lädt.",
+        )?),
+    };
+    if !allow_unsigned {
+        return Err(format!(
+            "{UNSIGNED_BUILD}: Eine gebaute Spielversion ist nicht signiert – ob sie von Horizon stammt, lässt sich nicht prüfen."
+        ));
+    }
+    let sha256 = file_sha256(program).await?;
+    // Nie mit einem geladenen Build verwechseln, auch wenn sie sich gleich nennt
+    let id = format!("import-{}", &sha256[..12]);
+    if !is_installed(&id) {
+        let staging = Unpacked {
+            dir: horizon_dir().join("downloads").join("import-program"),
+        };
+        if staging.dir.exists() {
+            std::fs::remove_dir_all(&staging.dir).map_err(|e| e.to_string())?;
+        }
+        let (from, dir, dest) = (program.to_path_buf(), program_dir.clone(), staging.dir.clone());
+        let (root_dir, base_dir) = (root.clone(), base.as_deref().map(build_dir));
+        tokio::task::spawn_blocking(move || match (root_dir, base_dir) {
+            (Some(root), _) => assemble_build(&from, &dir, &root, &dest),
+            (None, Some(base)) => assemble_on_base(&from, &base, &dest),
+            (None, None) => Err(std::io::ErrorKind::NotFound.into()),
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Die Spielversion konnte nicht kopiert werden: {e}"))?;
+        // Erst jetzt starten: im fertigen Ordner liegen die Bibliotheken, die das Spiel braucht
+        let api = launch_api_of(&staging.dir.join(client_file_name())).await?;
+        let name = if api.horizon.trim().is_empty() {
+            "Eigene Spielversion".to_string()
+        } else {
+            api.horizon.trim().to_string()
+        };
+        if let Ok(json) = serde_json::to_string(&api) {
+            std::fs::write(staging.dir.join(".lion-client-api.json"), json).ok();
+        }
+        if let Some(base) = &base {
+            std::fs::write(staging.dir.join(BASE_MARKER), base).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(staging.dir.join(COMPLETE_MARKER), &name).map_err(|e| e.to_string())?;
+        let target = build_dir(&id);
+        if target.exists() {
+            std::fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+        }
+        std::fs::create_dir_all(builds_dir()).map_err(|e| e.to_string())?;
+        // Unvollständig, bis alle Marker stehen (der fertige Marker kommt zuletzt)
+        let complete = std::fs::read(staging.dir.join(COMPLETE_MARKER)).map_err(|e| e.to_string())?;
+        std::fs::remove_file(staging.dir.join(COMPLETE_MARKER)).ok();
+        std::fs::rename(&staging.dir, &target).map_err(|e| e.to_string())?;
+        write_horizon_markers(&target)?;
+        std::fs::write(target.join(UNVERIFIED_MARKER), "").map_err(|e| e.to_string())?;
+        std::fs::write(target.join(COMPLETE_MARKER), complete).map_err(|e| e.to_string())?;
+    }
+    Ok(InstalledBuild {
+        name: display_name(&id),
+        verified: false,
+        id,
+    })
 }
 
 // ── Launch-API ───────────────────────────────────────────────────────────────
@@ -1039,6 +1545,117 @@ aa9bf9383ae4e926d5f9c2ca8be997e843a6cf590fc3c8c04162a26718adeabd  horizon-source
     }
 
     #[test]
+    fn imported_nightlies_keep_their_usual_folder_name() {
+        assert_eq!(
+            imported_id("Nightly 2026-11-22 · f1bb66f", "abcdef0123456789"),
+            "nightly-2026-11-22-f1bb66f"
+        );
+        assert_eq!(imported_id("Horizon Dev", "abcdef0123456789"), "import-abcdef012345");
+        assert_eq!(pinned("latest"), None);
+        assert_eq!(pinned(""), None);
+        assert_eq!(pinned("nightly-2026-11-22-f1bb66f"), Some("nightly-2026-11-22-f1bb66f"));
+    }
+
+    #[test]
+    fn assembles_a_release_layout_from_a_source_build() {
+        let dir = std::env::temp_dir().join("lion-horizon-import-exe");
+        std::fs::remove_dir_all(&dir).ok();
+        let checkout = dir.join("horizon");
+        let release = checkout.join("target").join("release");
+        std::fs::create_dir_all(&release).unwrap();
+        std::fs::create_dir_all(checkout.join("exporters").join("client")).unwrap();
+        std::fs::create_dir_all(checkout.join("crates").join("horizon-prepare").join("src")).unwrap();
+        std::fs::create_dir_all(checkout.join("crates").join("horizon-client")).unwrap();
+        std::fs::create_dir_all(checkout.join("wasm-std")).unwrap();
+        std::fs::write(checkout.join("research-lock.json"), "{}").unwrap();
+        std::fs::write(checkout.join("exporters").join("client").join("a.jar"), "jar").unwrap();
+        std::fs::write(checkout.join("crates").join("horizon-prepare").join("src").join("main.rs"), "").unwrap();
+        std::fs::write(checkout.join("crates").join("horizon-client").join("big.rs"), "").unwrap();
+        std::fs::write(checkout.join("wasm-std").join("horizon-wasm-std.wasm"), "wasm").unwrap();
+        let game = release.join(program_name("horizon-official"));
+        std::fs::write(&game, "official").unwrap();
+        std::fs::write(release.join(program_name("horizon-client")), "plain client").unwrap();
+        std::fs::write(release.join(program_name("horizon-prepare")), "prepare").unwrap();
+        std::fs::write(release.join("dxcompiler.dll"), "dll").unwrap();
+        std::fs::write(release.join("horizon_official.pdb"), "debug").unwrap();
+
+        let root = build_root_of(&release).unwrap();
+        assert_eq!(root, checkout);
+        let dest = dir.join("build");
+        assemble_build(&game, &release, &root, &dest).unwrap();
+        let read = |name: &str| std::fs::read_to_string(dest.join(name)).unwrap();
+        // Das gewählte Spiel ersetzt den einfachen Client
+        assert_eq!(read(client_file_name()), "official");
+        assert_eq!(read(&program_name("horizon-prepare")), "prepare");
+        assert_eq!(read("dxcompiler.dll"), "dll");
+        assert_eq!(read("horizon-wasm-std.wasm"), "wasm");
+        assert_eq!(read("research-lock.json"), "{}");
+        assert!(dest.join("exporters").join("client").join("a.jar").is_file());
+        assert!(dest.join("crates").join("horizon-prepare").join("src").join("main.rs").is_file());
+        // Nur was ein Release mitbringt – kein übriger Quellcode, keine Debug-Dateien
+        assert!(!dest.join("crates").join("horizon-client").exists());
+        assert!(!dest.join("horizon_official.pdb").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn single_programs_play_on_their_base() {
+        let dir = std::env::temp_dir().join("lion-horizon-import-base");
+        std::fs::remove_dir_all(&dir).ok();
+        let base = dir.join("base");
+        std::fs::create_dir_all(base.join(".local").join("horizon-client")).unwrap();
+        std::fs::create_dir_all(base.join("exporters")).unwrap();
+        std::fs::write(base.join(client_file_name()), "official horizon-game-executable; client").unwrap();
+        std::fs::write(base.join(program_name("horizon-prepare")), "prepare").unwrap();
+        std::fs::write(base.join("research-lock.json"), "{}").unwrap();
+        std::fs::write(base.join("exporters").join("manifest.json"), "{}").unwrap();
+        std::fs::write(base.join(".local").join("horizon-client").join("big"), "resources").unwrap();
+        std::fs::write(base.join(COMPLETE_MARKER), "Nightly").unwrap();
+        std::fs::write(base.join(".lion-client-api.json"), "{}").unwrap();
+        std::fs::write(base.join(HORIZON_MARKER), "").unwrap();
+        let program = dir.join("downloads").join(client_file_name());
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        // Die Kennung genau über einer Blockgrenze
+        let mut bytes = vec![b'x'; (1 << 20) - 10];
+        bytes.extend_from_slice(GAME_MARKER);
+        std::fs::write(&program, &bytes).unwrap();
+        assert!(is_game_program(&program).unwrap());
+        assert!(!is_game_program(&base.join(program_name("horizon-prepare"))).unwrap());
+        assert!(build_root_of(program.parent().unwrap()).is_none());
+
+        let dest = dir.join("import");
+        assemble_on_base(&program, &base, &dest).unwrap();
+        assert_eq!(std::fs::read(dest.join(client_file_name())).unwrap(), bytes);
+        assert!(dest.join(program_name("horizon-prepare")).is_file());
+        assert!(dest.join("exporters").join("manifest.json").is_file());
+        assert!(is_full_build(&dest));
+        // Ressourcen und Lions Marker bleiben bei der Grundlage
+        assert!(!dest.join(".local").exists());
+        assert!(!dest.join(COMPLETE_MARKER).exists());
+        assert!(!dest.join(".lion-client-api.json").exists());
+        assert!(!dest.join(HORIZON_MARKER).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn signed_checksums_decide_the_import() {
+        let dir = std::env::temp_dir().join("lion-horizon-import-check");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let find = |name: &str| Some(dir.join(name)).filter(|p| p.is_file());
+        let listed = "f47f9f988b7c30b727dfb35aed2b74f01428925b2eccc9bafff2352f4847f7d6";
+        // Ohne Prüfsummen: nicht geprüft, aber kein Fehler
+        assert_eq!(check_signed(find, listed), Ok(false));
+        std::fs::write(dir.join("SHA256SUMS"), SUMS).unwrap();
+        std::fs::write(dir.join("SHA256SUMS.sig"), SIG).unwrap();
+        assert_eq!(check_signed(find, listed), Ok(true));
+        assert!(check_signed(find, &"0".repeat(64)).is_err());
+        std::fs::write(dir.join("SHA256SUMS"), SUMS.replace("f47f9f98", "00000000")).unwrap();
+        assert!(check_signed(find, listed).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn reads_the_tools_version_of_a_mirror_bundle() {
         let readme = "Horizon Temporary Offline Bundle (Launcher 0.2.108 + nightly-2026-11-22-f1bb66f)";
         assert_eq!(launcher_tag_in(readme).as_deref(), Some("launcher@0.2.108"));
@@ -1072,5 +1689,198 @@ aa9bf9383ae4e926d5f9c2ca8be997e843a6cf590fc3c8c04162a26718adeabd  horizon-source
         };
         let archive = bundle.file(platform_asset().unwrap()).unwrap();
         assert_eq!(file_sha256(&archive).await.unwrap(), sha256);
+    }
+
+    /// Import des Offline-Pakets (signiert), des nackten Archivs (nicht prüfbar) und des
+    /// Archivs mit Prüfsummen daneben (`cargo test … live_import -- --ignored --nocapture`).
+    #[tokio::test]
+    #[ignore = "braucht Internet, lädt ~100 MB"]
+    async fn live_import() {
+        let dir = std::env::temp_dir().join("lion-horizon-import-live");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(dir.join("plain")).unwrap();
+        let name = super::super::mirror::bundle_name().unwrap();
+        let bytes = reqwest::get(format!("{}/{name}", super::super::mirror::BASE))
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        let bundle_path = dir.join(name);
+        std::fs::write(&bundle_path, &bytes).unwrap();
+
+        let imported = import(&bundle_path, false).await.unwrap();
+        println!("Offline-Paket: {} ({}), geprüft: {}", imported.name, imported.id, imported.verified);
+        assert!(imported.verified);
+
+        // Das nackte Archiv aus dem Paket: ohne Prüfsummen nur mit Zustimmung
+        let unpacked = Unpacked::extract(&bundle_path, dir.join("unpacked")).await.unwrap();
+        let plain = dir.join("plain").join(platform_asset().unwrap());
+        std::fs::copy(unpacked.file(platform_asset().unwrap()).unwrap(), &plain).unwrap();
+        let refused = import(&plain, false).await.unwrap_err();
+        println!("Ohne Prüfsummen: {refused}");
+        assert!(refused.starts_with(UNSIGNED_BUILD));
+
+        // Mit den signierten Prüfsummen daneben ist es wieder geprüft
+        std::fs::copy(unpacked.file("game-SHA256SUMS").unwrap(), dir.join("plain").join("SHA256SUMS")).unwrap();
+        std::fs::copy(unpacked.file("game-SHA256SUMS.sig").unwrap(), dir.join("plain").join("SHA256SUMS.sig")).unwrap();
+        let beside = import(&plain, false).await.unwrap();
+        assert!(beside.verified);
+        drop(unpacked);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Import eines selbst gebauten Spiels: baut aus dem installierten Nightly einen Quellcode-
+    /// Ordner nach (`target/release/horizon-official.exe`, Daten im Wurzelordner), importiert
+    /// ihn und prüft, dass Spiel und `horizon-prepare` im neuen Build-Ordner antworten.
+    /// `cargo test --bin Lion-Launcher live_import_program -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "braucht einen installierten Horizon-Build, kopiert einige hundert MB"]
+    async fn live_import_program() {
+        let base = installed_builds()
+            .into_iter()
+            .find(|id| id.starts_with("nightly-"))
+            .expect("kein Nightly installiert");
+        let from = build_dir(&base);
+        let dir = std::env::temp_dir().join("lion-horizon-import-program");
+        std::fs::remove_dir_all(&dir).ok();
+        let checkout = dir.join("horizon");
+        let release = checkout.join("target").join("release");
+        std::fs::create_dir_all(&release).unwrap();
+        std::fs::create_dir_all(checkout.join("wasm-std")).unwrap();
+        for item in ["research-lock.json", "exporters", "mods", "tools", "crates/horizon-prepare"] {
+            let source = from.join(item);
+            if source.is_dir() {
+                copy_dir(&source, &checkout.join(item)).unwrap();
+            } else {
+                std::fs::copy(&source, checkout.join(item)).unwrap();
+            }
+        }
+        let game = release.join(program_name("horizon-official"));
+        std::fs::copy(from.join(client_file_name()), &game).unwrap();
+        std::fs::copy(from.join(program_name("horizon-prepare")), release.join(program_name("horizon-prepare"))).unwrap();
+        std::fs::copy(from.join("horizon-wasm-std.wasm"), checkout.join("wasm-std").join("horizon-wasm-std.wasm")).unwrap();
+        for entry in std::fs::read_dir(&from).unwrap().flatten() {
+            if entry.path().extension().is_some_and(|e| e == "dll") {
+                std::fs::copy(entry.path(), release.join(entry.file_name())).unwrap();
+            }
+        }
+
+        let refused = import(&game, false).await.unwrap_err();
+        assert!(refused.starts_with(UNSIGNED_BUILD), "{refused}");
+        let imported = import(&game, true).await.unwrap();
+        println!("importiert: {} ({}), geprüft: {}", imported.name, imported.id, imported.verified);
+        assert!(imported.id.starts_with("import-") && !imported.verified);
+        assert!(builds().iter().any(|b| b.id == imported.id && !b.verified));
+
+        // Spiel und horizon-prepare antworten im neuen Ordner (prepare findet seine Daten daneben)
+        let api = client_api(&imported.id).await.unwrap();
+        assert!(api.supports("--resources"));
+        let prepare = prepare_api(&imported.id).await.unwrap();
+        println!("prepare: Minecraft {}, Java {}", prepare.minecraft, prepare.java_major);
+        assert!(!prepare.minecraft.is_empty());
+        let target = build_dir(&imported.id);
+        for file in ["research-lock.json", "horizon-wasm-std.wasm", "exporters/manifest.json"] {
+            assert!(target.join(file).is_file(), "{file} fehlt");
+        }
+        let check = std::process::Command::new(prepare_binary(&imported.id))
+            .arg("--check")
+            .arg("--output")
+            .arg(resources_dir(&imported.id))
+            .current_dir(&target)
+            .output()
+            .unwrap();
+        println!("prepare --check ohne vorbereitete Dateien: {:?}", check.status.code());
+
+        // Volle Vorbereitung wie beim ersten Start eines Profils mit diesem Build
+        if std::env::var_os("LION_FULL_PREPARE").is_some() {
+            let ready = super::super::prepare_build(false, Some(&imported.id))
+                .await
+                .expect("Vorbereitung");
+            assert_eq!(ready.build_id, imported.id);
+            println!("vorbereitet: {}", ready.resources.display());
+        }
+
+        std::fs::remove_dir_all(&target).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Nur die .exe, sonst nichts daneben (wie bei \`import-build\` des Horizon-Launchers): sie
+    /// spielt mit den Spieldateien des installierten Nightlys, ohne neue Vorbereitung.
+    /// `cargo test --bin Lion-Launcher live_import_single_program -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "braucht einen installierten und vorbereiteten Horizon-Build"]
+    async fn live_import_single_program() {
+        let base = newest_base().expect("kein Nightly installiert");
+        let dir = std::env::temp_dir().join("lion-horizon-import-single");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join(client_file_name());
+        std::fs::copy(client_binary(&base), &program).unwrap();
+        // Etwas anderes als ein Spiel wird abgelehnt, ohne es zu starten
+        let other = dir.join(program_name("horizon-prepare"));
+        std::fs::copy(prepare_binary(&base), &other).unwrap();
+        let refused = import(&other, true).await.unwrap_err();
+        println!("horizon-prepare: {refused}");
+        assert!(!refused.starts_with(UNSIGNED_BUILD));
+
+        let imported = import(&program, true).await.unwrap();
+        println!("importiert: {} ({}) auf {}", imported.name, imported.id, base);
+        assert_eq!(base_of(&imported.id).as_deref(), Some(base.as_str()));
+        assert_eq!(resources_dir(&imported.id), resources_dir(&base));
+        assert!(client_api(&imported.id).await.unwrap().supports("--resources"));
+        // Schon vorbereitet: der Start braucht keine neue Vorbereitung
+        let ready = super::super::prepare_build(false, Some(&imported.id))
+            .await
+            .expect("Vorbereitung");
+        assert_eq!(ready.resources, resources_dir(&base));
+        println!("startbereit mit Ressourcen {}", ready.resources.display());
+
+        // Wirklich starten wie Lion (Registrierung + Sitzung über stdin), dann wieder schließen
+        if std::env::var_os("LION_START_GAME").is_some() {
+            use std::io::Write as _;
+            let game_dir = dir.join("game");
+            std::fs::create_dir_all(game_dir.join("logs")).unwrap();
+            super::super::leases::register(
+                &launcher_home(),
+                &client_binary(&imported.id),
+                &ready.resources,
+                &game_dir,
+            )
+            .unwrap();
+            let mut child = std::process::Command::new(client_binary(&imported.id))
+                .arg("--resources")
+                .arg(&ready.resources)
+                .arg("--game-dir")
+                .arg(&game_dir)
+                .arg("--home")
+                .arg(&game_dir)
+                .arg("--session-stdin")
+                .current_dir(&game_dir)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(br#"{"name":"Test","uuid":"00000000000000000000000000000000","access_token":"x","user_type":"msa"}"#)
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(12)).await;
+            let exited = child.try_wait().unwrap();
+            child.kill().ok();
+            let output = child.wait_with_output().unwrap();
+            let log = std::fs::read_to_string(game_dir.join("logs").join("latest.log")).unwrap_or_default();
+            println!("Spiel nach 12 s: {}", if exited.is_none() { "läuft" } else { "beendet" });
+            println!("{}", log.lines().take(2).collect::<Vec<_>>().join("\n"));
+            assert!(exited.is_none(), "{}", String::from_utf8_lossy(&output.stderr));
+        }
+
+        std::fs::remove_dir_all(build_dir(&imported.id)).unwrap();
+        // Die Grundlage ist unverändert
+        assert!(is_installed(&base) && client_binary(&base).is_file());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

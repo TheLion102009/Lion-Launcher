@@ -83,6 +83,8 @@ fn main() {
             gui::get_horizon_categories,
             gui::get_horizon_info,
             gui::set_horizon_native_trust,
+            gui::pick_horizon_build_archive,
+            gui::import_horizon_build,
             gui::icon_textures::get_icon_textures,
             gui::check_mod_compatibility,
             gui::install_missing_dependencies,
