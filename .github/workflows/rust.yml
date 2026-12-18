@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version (z.B. 0.1.0)'
+        description: 'Version erzwingen (z.B. 1.0.0) – leer = automatisch'
         required: false
-        default: '0.1.0'
+        default: ''
 
 env:
   CARGO_TERM_COLOR: always
@@ -31,10 +31,19 @@ jobs:
   #  für Bundles, wenn der Code eh nicht durchgeht.
   # ─────────────────────────────────────────────────────────────
   ci:
-    name: ✅ CI (fmt · clippy · test)
+    name: ✅ CI (fmt · clippy · test · Version)
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      bump: ${{ steps.version.outputs.bump }}
+      quality: ${{ steps.version.outputs.quality }}
+      warnings: ${{ steps.clippy.outputs.warnings }}
+      errors: ${{ steps.clippy.outputs.errors }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Komplette Historie + Tags: Commit-Nachrichten seit dem letzten Nightly ("[major]")
+          fetch-depth: 0
 
       - name: System-Abhängigkeiten
         run: |
@@ -56,11 +65,60 @@ jobs:
         continue-on-error: true
         run: cargo fmt --all -- --check
 
-      - name: 📎 Clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
+      # Warnungen und Clippy-Fehler blockieren nicht mehr, sie bestimmen die Versionserhöhung.
+      # Kompiliert der Code nicht, scheitern danach die Tests -> kein Build, kein Release.
+      - name: 📎 Clippy (zählt Warnungen und Fehler)
+        id: clippy
+        run: bash .github/scripts/clippy-stats.sh >> "$GITHUB_OUTPUT"
 
       - name: 🧪 Tests
         run: cargo test --all-targets --locked
+
+      - name: 🔢 Version berechnen
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WARNINGS: ${{ steps.clippy.outputs.warnings }}
+          ERRORS: ${{ steps.clippy.outputs.errors }}
+          OVERRIDE_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          set -o pipefail
+          # Version des letzten Nightlys steht in dessen Titel ("🌙 Nightly 0.5.2 · …")
+          PREV_VERSION=$( (gh release view nightly --repo "$GITHUB_REPOSITORY" --json name -q .name 2>/dev/null || true) \
+            | { grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true; } | head -n1)
+          CARGO_VERSION=$(grep -m1 -oE '^version = "[^"]+"' Cargo.toml | cut -d'"' -f2)
+
+          # "[major]" oder "BREAKING CHANGE" in einem Commit seit dem letzten Nightly -> Major
+          if git rev-parse -q --verify "refs/tags/nightly^{commit}" >/dev/null \
+             && git merge-base --is-ancestor nightly HEAD; then
+            MESSAGES=$(git log --format=%B nightly..HEAD)
+          else
+            MESSAGES=$(git log --format=%B -1 HEAD)
+          fi
+          MAJOR_REQUESTED=false
+          if grep -qiE '\[major\]|BREAKING CHANGE' <<< "$MESSAGES"; then
+            MAJOR_REQUESTED=true
+          fi
+
+          TAG_VERSION=""
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [[ "$GITHUB_REF_NAME" == v* ]]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+          fi
+
+          export PREV_VERSION CARGO_VERSION MAJOR_REQUESTED TAG_VERSION
+          bash .github/scripts/next-version.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: 📋 Zusammenfassung
+        run: |
+          {
+            echo "### 🦁 Build ${{ steps.version.outputs.version }}"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Version | **${{ steps.version.outputs.version }}** (${{ steps.version.outputs.bump }}) |"
+            echo "| Qualität | ${{ steps.version.outputs.quality }} |"
+            echo "| Clippy | ${{ steps.clippy.outputs.warnings }} Warnung(en), ${{ steps.clippy.outputs.errors }} Fehler |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # ─────────────────────────────────────────────────────────────
   #  Job 1: Linux – .deb + .rpm + .AppImage IN EINEM BUILD
@@ -72,6 +130,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+
+      - name: 🔢 Version setzen (${{ needs.ci.outputs.version }})
+        shell: bash
+        run: bash .github/scripts/set-version.sh "${{ needs.ci.outputs.version }}"
 
       - name: System-Abhängigkeiten
         run: |
@@ -143,9 +205,12 @@ jobs:
     name: 📦 Linux – Snap
     needs: ci
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
+
+      - name: 🔢 Version setzen (${{ needs.ci.outputs.version }})
+        shell: bash
+        run: bash .github/scripts/set-version.sh "${{ needs.ci.outputs.version }}"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -191,9 +256,12 @@ jobs:
     name: 📦 Linux – Flatpak
     needs: ci
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
+
+      - name: 🔢 Version setzen (${{ needs.ci.outputs.version }})
+        shell: bash
+        run: bash .github/scripts/set-version.sh "${{ needs.ci.outputs.version }}"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -277,7 +345,6 @@ jobs:
     name: 📦 Arch Linux – pkg.tar.zst
     needs: ci
     runs-on: ubuntu-24.04
-    continue-on-error: true
     container:
       image: archlinux:latest
       options: --privileged
@@ -296,6 +363,10 @@ jobs:
             curl wget file
 
       - uses: actions/checkout@v4
+
+      - name: 🔢 Version setzen (${{ needs.ci.outputs.version }})
+        shell: bash
+        run: bash .github/scripts/set-version.sh "${{ needs.ci.outputs.version }}"
 
       - uses: actions/cache@v4
         with:
@@ -321,11 +392,7 @@ jobs:
 
       - name: Version ermitteln
         id: version
-        run: |
-          VERSION="${{ github.ref_name }}"
-          VERSION="${VERSION#v}"
-          [ -z "$VERSION" ] && VERSION="0.1.0"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        run: echo "version=${{ needs.ci.outputs.version }}" >> "$GITHUB_OUTPUT"
 
       - name: PKGBUILD-Workspace vorbereiten
         run: |
@@ -429,6 +496,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 🔢 Version setzen (${{ needs.ci.outputs.version }})
+        shell: bash
+        run: bash .github/scripts/set-version.sh "${{ needs.ci.outputs.version }}"
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
@@ -518,6 +589,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 🔢 Version setzen (${{ needs.ci.outputs.version }})
+        shell: bash
+        run: bash .github/scripts/set-version.sh "${{ needs.ci.outputs.version }}"
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -566,7 +641,8 @@ jobs:
   # ─────────────────────────────────────────────────────────────
   release-nightly:
     name: 🌙 Nightly-Release
-    needs: [build-linux, build-windows, build-macos]
+    # Erst wenn alle Builds erfolgreich fertig sind; schlägt einer fehl, gibt es kein Nightly
+    needs: [ci, build-linux, build-snap, build-flatpak, build-arch, build-windows, build-macos]
     runs-on: ubuntu-24.04
     if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
     permissions:
@@ -595,13 +671,30 @@ jobs:
             artifacts/windows-installer/*.exe artifacts/macos-dmg/*.dmg; do
             [ -f "$f" ] && FILES+=("$f")
           done
+          # Die Version im Titel ist die Basis für den nächsten Build (next-version.sh)
+          NOTES=$(printf '%s\n' \
+            "## 🌙 Nightly ${VERSION}" \
+            "" \
+            "| | |" \
+            "|---|---|" \
+            "| Version | **${VERSION}** (Erhöhung: ${BUMP}) |" \
+            "| Qualität | ${QUALITY} |" \
+            "| Clippy | ${WARNINGS} Warnung(en), ${ERRORS} Fehler |" \
+            "| Commit | \`${GITHUB_SHA:0:7}\` (${{ github.ref_name }}) |" \
+            "" \
+            "Versionsschema: ✅ sauber → Minor, ⚠️ Warnungen / 🛠️ Clippy-Fehler → Patch, \`[major]\` im Commit → Major.")
           gh release create nightly \
             --target "${GITHUB_SHA}" \
-            --title "🌙 Nightly – $(date -u +'%Y-%m-%d') (${GITHUB_SHA:0:7})" \
-            --notes "Automatischer Nightly-Build von \`${GITHUB_SHA:0:7}\` (${{ github.ref_name }})" \
+            --title "🌙 Nightly ${VERSION} · ${QUALITY} · $(date -u +'%Y-%m-%d')" \
+            --notes "$NOTES" \
             --prerelease --repo "$GITHUB_REPOSITORY" "${FILES[@]}"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.ci.outputs.version }}
+          BUMP: ${{ needs.ci.outputs.bump }}
+          QUALITY: ${{ needs.ci.outputs.quality }}
+          WARNINGS: ${{ needs.ci.outputs.warnings }}
+          ERRORS: ${{ needs.ci.outputs.errors }}
 
       - name: 📡 Backend – Nightly registrieren
         continue-on-error: true
@@ -610,7 +703,7 @@ jobs:
             echo "⚠️  LAUNCHER_WEBHOOK_SECRET nicht gesetzt – übersprungen."
             exit 0
           fi
-          SHORT_SHA="${GITHUB_SHA:0:7}"
+          VERSION="${{ needs.ci.outputs.version }}"
           BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/nightly"
 
           post_release() {
@@ -621,7 +714,7 @@ jobs:
             curl -s -o /tmp/resp.json -w "%{http_code}" \
               -X POST "https://api.lion-craft.net/api/launcher/releases" \
               -H "X-Webhook-Token: $LAUNCHER_WEBHOOK_SECRET" -H "Content-Type: application/json" \
-              -d "{\"channel\":\"nightly\",\"platform\":\"$PLATFORM\",\"format\":\"$FORMAT\",\"version\":\"$SHORT_SHA\",\"download_url\":\"${BASE_URL}/${FILENAME}\",\"file_size\":\"$SIZE\",\"git_sha\":\"$GITHUB_SHA\"}" \
+              -d "{\"channel\":\"nightly\",\"platform\":\"$PLATFORM\",\"format\":\"$FORMAT\",\"version\":\"$VERSION\",\"download_url\":\"${BASE_URL}/${FILENAME}\",\"file_size\":\"$SIZE\",\"git_sha\":\"$GITHUB_SHA\"}" \
               | { read -r code; echo "  $PLATFORM/$FORMAT -> HTTP $code"; }
           }
 

@@ -709,6 +709,99 @@ function setupNavigation() {
         });
     });
     initHistoryNav();
+    initAutoHideScrollbars();
+}
+
+// ==================== SCROLLLEISTE (Seiten mit Freunde-Kasten) ====================
+// Eigene Leiste am rechten Rand des Inhalts, direkt links neben dem Freunde-Kasten:
+// erscheint beim Scrollen, lässt sich ziehen und wischt nach kurzer Ruhe wieder hinaus.
+const AUTO_SCROLLBAR_HIDE_MS = 900;
+
+function initAutoHideScrollbars() {
+    document.querySelectorAll('.page.has-friends > .content').forEach(attachAutoHideScrollbar);
+}
+
+function attachAutoHideScrollbar(content) {
+    const bar = document.createElement('div');
+    bar.className = 'auto-scrollbar';
+    bar.setAttribute('aria-hidden', 'true');
+    bar.innerHTML = '<div class="auto-scrollbar-thumb"></div>';
+    content.parentElement.appendChild(bar);
+    const thumb = bar.firstElementChild;
+
+    let hideTimer = null;
+    let dragging = false;
+    let hovering = false;
+
+    /** Größe und Position des Griffs; false, wenn es nichts zu scrollen gibt */
+    const layout = () => {
+        const { scrollTop, scrollHeight, clientHeight } = content;
+        const track = bar.clientHeight;
+        if (scrollHeight <= clientHeight + 1 || track <= 0) return false;
+        const height = Math.max(36, track * clientHeight / scrollHeight);
+        const top = (track - height) * scrollTop / (scrollHeight - clientHeight);
+        thumb.style.height = `${height}px`;
+        thumb.style.top = `${top}px`;
+        return true;
+    };
+
+    const scheduleHide = () => {
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => {
+            if (dragging || hovering) {
+                scheduleHide();
+                return;
+            }
+            bar.classList.remove('visible');
+        }, AUTO_SCROLLBAR_HIDE_MS);
+    };
+
+    content.addEventListener('scroll', () => {
+        if (!layout()) {
+            bar.classList.remove('visible');
+            return;
+        }
+        bar.classList.add('visible');
+        scheduleHide();
+    }, { passive: true });
+
+    thumb.addEventListener('pointerenter', () => { hovering = true; });
+    thumb.addEventListener('pointerleave', () => { hovering = false; });
+
+    // Ziehen wie bei einer normalen Scrollleiste
+    thumb.addEventListener('pointerdown', (event) => {
+        if (!bar.classList.contains('visible')) return;
+        event.preventDefault();
+        dragging = true;
+        bar.classList.add('dragging');
+        thumb.setPointerCapture(event.pointerId);
+        const startY = event.clientY;
+        const startTop = content.scrollTop;
+        const ratio = (content.scrollHeight - content.clientHeight) /
+            Math.max(1, bar.clientHeight - thumb.offsetHeight);
+
+        const onMove = (moveEvent) => {
+            content.scrollTop = startTop + (moveEvent.clientY - startY) * ratio;
+        };
+        const onUp = () => {
+            dragging = false;
+            bar.classList.remove('dragging');
+            thumb.removeEventListener('pointermove', onMove);
+            thumb.removeEventListener('pointerup', onUp);
+            thumb.removeEventListener('pointercancel', onUp);
+            scheduleHide();
+        };
+        thumb.addEventListener('pointermove', onMove);
+        thumb.addEventListener('pointerup', onUp);
+        thumb.addEventListener('pointercancel', onUp);
+    });
+
+    // Fenstergröße oder Inhalt ändert sich (z.B. neue Profile): sichtbaren Griff anpassen
+    if (typeof ResizeObserver === 'function') {
+        new ResizeObserver(() => {
+            if (bar.classList.contains('visible') && !layout()) bar.classList.remove('visible');
+        }).observe(content);
+    }
 }
 
 /** Seitenwechsel über die Sidebar */
