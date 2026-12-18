@@ -115,8 +115,6 @@ struct ProjectSides {
     server_side: String,
 }
 
-/// Nur Mods, die ein beitretender Spieler braucht: auf dem Client erforderlich und auf dem
-/// Server lauffähig. Unbekannte Mods (nicht auf Modrinth) bleiben sicherheitshalber drin.
 async fn needed_by_guest(entries: Vec<SharedContentEntry>) -> Vec<SharedContentEntry> {
     let entries: Vec<SharedContentEntry> = entries.into_iter().filter(|e| !e.disabled).collect();
     let project = |e: &SharedContentEntry| e.project_id.clone().or_else(|| e.mod_id.clone());
@@ -208,7 +206,6 @@ pub struct PlayStatus {
     pub detail: String,
 }
 
-/// Ist die Welt (bzw. der Server) gerade für eingeladene Freunde erreichbar?
 #[tauri::command]
 pub async fn play_status(kind: String, target_id: String) -> Result<PlayStatus, String> {
     match kind.as_str() {
@@ -418,13 +415,10 @@ pub(super) fn may_fetch(
 #[derive(Serialize)]
 pub struct PlayJoin {
     pub profile_id: String,
-    /// Adresse für Minecraft (`127.0.0.1:<port>`, über den Tunnel)
     pub address: String,
     pub result: ApplyResult,
 }
 
-/// Nimmt eine Einladung an: Profil anlegen bzw. aktualisieren, Mindest-Modpaket installieren,
-/// Tunnel öffnen. Gestartet wird Minecraft danach von der Oberfläche (Schnellstart auf `address`).
 #[tauri::command]
 pub async fn play_join(host_id: String, session_id: String) -> Result<PlayJoin, String> {
     let service = service()?;

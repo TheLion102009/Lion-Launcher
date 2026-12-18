@@ -7979,7 +7979,8 @@ async function updateEditLoaderVersions() {
         return;
     }
     if (loader === 'horizon') {
-        await fillHorizonVersionSelect(versionSelect);
+        const keep = currentProfile?.loader?.loader === 'horizon' ? desiredVersion : 'latest';
+        await fillHorizonVersionSelect(versionSelect, keep || 'latest');
         return;
     }
 
@@ -8229,13 +8230,106 @@ async function getHorizonInfo() {
     return horizonInfoCache;
 }
 
-/** Horizon hat keine wählbaren Versionen: es läuft immer der neueste Nightly. */
-async function fillHorizonVersionSelect(select) {
+const HORIZON_IMPORT_OPTION = '__import__';
+
+/**
+ * Horizon-Builds: standardmäßig immer der neueste Nightly (ältere löscht GitHub nach sieben Tagen),
+ * dazu jeder installierte Build zur festen Wahl und der Import eines Builds aus einer Datei.
+ */
+async function fillHorizonVersionSelect(select, selected = 'latest') {
     const info = await getHorizonInfo();
     const label = info.latest || info.installed;
-    select.innerHTML = `<option value="latest">Neuester Nightly${label ? ' (' + escapeHtml(label) + ')' : ''}</option>`;
-    select.value = 'latest';
-    select.disabled = true;
+    const builds = info.builds || [];
+    // Nur Horizon-Builds übernehmen (nicht z.B. die Fabric-Version vor einem Loader-Wechsel)
+    if (!builds.some(b => b.id === selected) && !/^(nightly|import)-[\w.-]+$/.test(selected || '')) {
+        selected = 'latest';
+    }
+    const options = [
+        `<option value="latest">Neuester Nightly – automatisch${label ? ' (' + escapeHtml(label) + ')' : ''}</option>`
+    ];
+    for (const build of builds) {
+        options.push(`<option value="${escapeAttr(build.id)}">${escapeHtml(build.name)}${build.verified ? '' : ' – ungeprüft'}</option>`);
+    }
+    if (selected && selected !== 'latest' && !builds.some(b => b.id === selected)) {
+        options.push(`<option value="${escapeAttr(selected)}">${escapeHtml(selected)} – nicht mehr installiert</option>`);
+    }
+    options.push(`<option value="${HORIZON_IMPORT_OPTION}">Spielversion importieren (.exe oder Archiv)…</option>`);
+    select.innerHTML = options.join('');
+    select.value = selected || 'latest';
+    if (select.value !== (selected || 'latest')) select.value = 'latest';
+    select.disabled = false;
+    select.dataset.previous = select.value;
+    if (!select.dataset.horizonImport) {
+        select.dataset.horizonImport = '1';
+        select.addEventListener('change', () => onHorizonVersionChange(select));
+    }
+}
+
+async function onHorizonVersionChange(select) {
+    if (select.value !== HORIZON_IMPORT_OPTION) {
+        select.dataset.previous = select.value;
+        return;
+    }
+    select.value = select.dataset.previous || 'latest';
+    const imported = await importHorizonBuild();
+    if (!imported) return;
+    horizonInfoCache = null;
+    await fillHorizonVersionSelect(select, imported.id);
+}
+
+/** Gebautes Spiel (.exe) oder Archiv wählen und importieren; ohne Signatur nur nach Bestätigung. */
+async function importHorizonBuild() {
+    let path;
+    try {
+        path = await invoke('pick_horizon_build_archive');
+    } catch (error) {
+        showToast('Dateiauswahl fehlgeschlagen: ' + error, 'error', 5000);
+        return null;
+    }
+    if (!path) return null;
+    // Gebautes Spiel (.exe bzw. ohne Endung) oder Archiv
+    const isProgram = !/\.(zip|gz)$/i.test(path);
+    const working = () => showToast('Importiere Horizon-Spielversion – das dauert einen Moment…', 'info', 6000);
+    if (!isProgram) working();
+    try {
+        let build;
+        try {
+            build = await invoke('import_horizon_build', { path, allowUnsigned: false });
+        } catch (error) {
+            if (!String(error).includes('UNSIGNED_BUILD')) throw error;
+            const allowed = await showConfirmModal(isProgram ? {
+                title: 'Eigene Spielversion importieren?',
+                message: 'Eine gebaute Spielversion ist ',
+                highlight: 'nicht signiert',
+                suffix: ' – ob sie von Horizon stammt, lässt sich nicht prüfen.',
+                details: 'Importiere nur Spielversionen, die du selbst gebaut hast oder deren Quelle du vertraust: Sie laufen mit deinen Rechten. '
+                    + 'Wie im Horizon-Launcher spielt eine einzelne .exe mit den Spieldateien deines installierten Horizon-Nightlys.',
+                confirmText: 'Importieren',
+                cancelText: 'Abbrechen',
+                icon: 'bi-shield-exclamation',
+                danger: true
+            } : {
+                title: 'Ungeprüften Build importieren?',
+                message: 'Zu diesem Archiv gibt es ',
+                highlight: 'keine signierten Prüfsummen',
+                suffix: ' – ob es wirklich von Horizon stammt, lässt sich nicht prüfen.',
+                details: 'Importiere es nur, wenn du der Quelle vertraust: Der Build läuft als Programm mit deinen Rechten. '
+                    + 'Mit dem Offline-Paket des Ausweich-Servers oder mit SHA256SUMS und SHA256SUMS.sig im selben Ordner wird er geprüft.',
+                confirmText: 'Trotzdem importieren',
+                cancelText: 'Abbrechen',
+                icon: 'bi-shield-exclamation',
+                danger: true
+            });
+            if (!allowed) return null;
+            if (isProgram) working();
+            build = await invoke('import_horizon_build', { path, allowUnsigned: true });
+        }
+        showToast(`Horizon-Spielversion importiert: ${build.name}${build.verified ? ' (signiert geprüft)' : ' (ungeprüft)'}`, 'success', 5000);
+        return build;
+    } catch (error) {
+        showToast('Import fehlgeschlagen: ' + error, 'error', 7000);
+        return null;
+    }
 }
 
 /**
@@ -8396,7 +8490,9 @@ async function updateCreateLoaderVersions() {
         return;
     }
     if (loader === 'horizon') {
-        await fillHorizonVersionSelect(versionSelect);
+        // Beim Erstellen den schon gewählten Build behalten (z.B. gerade importiert)
+        const chosen = versionSelect.dataset.horizonImport ? versionSelect.value : 'latest';
+        await fillHorizonVersionSelect(versionSelect, chosen || 'latest');
         return;
     }
 
