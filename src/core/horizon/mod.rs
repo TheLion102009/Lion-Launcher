@@ -140,13 +140,25 @@ async fn is_prepared(build_id: &str, api: &build::PrepareApi, resources: &Path) 
 /// Lädt den Build und bereitet seine Ressourcen vor (nur wenn nötig).
 pub async fn prepare(profile: &Profile) -> Result<Ready, String> {
     create_game_folders(&profile.game_dir);
-    prepare_build(true).await
+    prepare_build(true, build::pinned(&profile.loader.version)).await
 }
 
 /// `check_owner`: nur für einen Microsoft-Account (in Tests abschaltbar).
-async fn prepare_build(check_owner: bool) -> Result<Ready, String> {
+/// `pinned`: fest gewählter Build des Profils, sonst der neueste. Fehlt der gewählte Build
+/// (gelöscht, oder ein geteiltes Profil von einem Freund), startet mit Hinweis der neueste.
+async fn prepare_build(check_owner: bool, pinned: Option<&str>) -> Result<Ready, String> {
     send_launch_progress("Suche nach dem neuesten Horizon-Build...", 2);
-    let build_id = current_build().await?;
+    let build_id = match pinned {
+        Some(id) if build::is_installed(id) => id.to_string(),
+        Some(id) => {
+            crate::core::minecraft::add_launch_warning(format!(
+                "Der fest gewählte Horizon-Build „{id}“ ist hier nicht installiert – es startet der \
+                 neueste. In den Profileinstellungen kannst du einen anderen Build wählen oder ihn importieren."
+            ));
+            current_build().await?
+        }
+        None => current_build().await?,
+    };
     let client = build::client_api(&build_id).await?;
     let prepare_api = build::prepare_api(&build_id).await?;
     let resources = build::resources_dir(&build_id);
@@ -478,7 +490,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "benötigt Internet, lädt mehrere hundert MB"]
     async fn horizon_end_to_end_prepare() {
-        let ready = prepare_build(false).await.expect("prepare");
+        let ready = prepare_build(false, None).await.expect("prepare");
         let api = build::prepare_api(&ready.build_id).await.unwrap();
         assert!(is_prepared(&ready.build_id, &api, &ready.resources).await);
         assert!(ready.client.supports("--session-stdin"));

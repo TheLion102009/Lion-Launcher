@@ -157,6 +157,8 @@ pub struct HorizonInfo {
     pub supported: bool,
     /// Native Mods erlaubt
     pub native_trusted: bool,
+    /// Installierte Builds zur festen Auswahl im Profil
+    pub builds: Vec<crate::core::horizon::build::InstalledBuild>,
 }
 
 #[tauri::command]
@@ -170,7 +172,39 @@ pub async fn get_horizon_info() -> Result<HorizonInfo, String> {
         installed: installed.as_deref().map(build::display_name),
         supported: build::platform_asset().is_some(),
         native_trusted: crate::core::horizon::native::is_trusted(),
+        builds: build::builds(),
     })
+}
+
+/// Dateiauswahl für eine Spielversion zum Importieren: das gebaute Spiel (`horizon-client`,
+/// `horizon-official`) oder ein Archiv.
+#[tauri::command]
+pub async fn pick_horizon_build_archive() -> Result<Option<String>, String> {
+    let picked = tokio::task::spawn_blocking(|| {
+        let dialog = rfd::FileDialog::new().set_title("Horizon-Spielversion importieren");
+        // Unter Linux und macOS hat das Spielprogramm keine Endung – dort ohne Filter
+        let dialog = if cfg!(windows) {
+            dialog
+                .add_filter("Horizon-Spiel (horizon-client.exe, horizon-official.exe)", &["exe"])
+                .add_filter("Horizon-Archiv", &["zip", "gz"])
+        } else {
+            dialog
+        };
+        dialog.pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(picked.map(|path| path.to_string_lossy().to_string()))
+}
+
+/// Importiert einen Horizon-Build (Offline-Paket oder Horizon-Archiv). Ohne signierte
+/// Prüfsummen schlägt das mit `UNSIGNED_BUILD` fehl, bis der Spieler zustimmt.
+#[tauri::command]
+pub async fn import_horizon_build(
+    path: String,
+    allow_unsigned: bool,
+) -> Result<crate::core::horizon::build::InstalledBuild, String> {
+    crate::core::horizon::build::import(std::path::Path::new(&path), allow_unsigned).await
 }
 
 // ==================== CATEGORIES ====================
