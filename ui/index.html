@@ -28,6 +28,9 @@
             <div class="nav-item" data-page="skins" data-i18n-title="nav_skins" title="Skins">
                 <i class="bi bi-person-circle"></i>
             </div>
+            <div class="nav-item" data-page="utils" data-i18n-title="nav_utils" title="MC Utilities">
+                <i class="bi bi-tools"></i>
+            </div>
             <div style="flex: 1;"></div>
             
             <!-- Account Display -->
@@ -343,6 +346,23 @@
                 <aside class="friends-panel" data-friends-panel aria-label="Freunde"></aside>
             </div>
 
+            <!-- MC Utilities: links die Werkzeuge, rechts das aktive Werkzeug -->
+            <div id="page-utils" class="page hidden">
+                <div class="header">
+                    <h1 data-i18n="nav_utils">MC Utilities</h1>
+                </div>
+                <div class="content mcu-layout">
+                    <nav class="mcu-nav" aria-label="MC Utilities">
+                        <div class="mcu-search">
+                            <i class="bi bi-search"></i>
+                            <input type="search" id="mcu-search" data-i18n-placeholder="utils_search" placeholder="Werkzeug suchen..." aria-label="Werkzeug suchen" spellcheck="false">
+                        </div>
+                        <div id="mcu-tool-list" class="mcu-tool-list"></div>
+                    </nav>
+                    <section id="mcu-panel" class="mcu-panel" aria-live="polite"></section>
+                </div>
+            </div>
+
             <!-- Settings Page: links die Kategorien, rechts immer nur eine Kategorie -->
             <div id="page-settings" class="page hidden">
                 <div class="header">
@@ -497,6 +517,16 @@
                                 </div>
                                 <div class="settings-row">
                                     <div class="settings-row-text">
+                                        <label for="settings-lioncraft-server" data-i18n="lioncraft_server_label">LionCraft-Server hinzufügen</label>
+                                        <p data-i18n="lioncraft_server_hint">Trägt mc.lion-craft.net automatisch in die Serverliste jedes Profils ein. Ausschalten entfernt den Eintrag wieder.</p>
+                                    </div>
+                                    <label class="lion-toggle" title="LionCraft-Server hinzufügen">
+                                        <input type="checkbox" id="settings-lioncraft-server" checked>
+                                        <span class="lion-toggle-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="settings-row">
+                                    <div class="settings-row-text">
                                         <label for="privacy-discord">Discord-Status (Rich Presence)</label>
                                         <p>Zeigt in Discord, welches Profil du spielst, in welcher Welt oder auf welchem Server und seit wann.</p>
                                     </div>
@@ -627,5 +657,6 @@
 
     <script src="i18n.js"></script>
     <script src="app.js"></script>
+    <script src="mcutils.js"></script>
 </body>
 </html>

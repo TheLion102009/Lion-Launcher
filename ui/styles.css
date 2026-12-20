@@ -3984,3 +3984,1766 @@ select.settings-input option {
     cursor: default;
     transform: none;
 }
+
+/* ==========================================================================
+   MC Utilities (links die Werkzeuge, rechts das aktive Werkzeug)
+   ========================================================================== */
+
+.mcu-layout {
+    display: grid;
+    grid-template-columns: 230px minmax(0, 1fr);
+    gap: 24px;
+    height: calc(100vh - 140px);
+    padding: 20px 24px 0;
+    overflow: hidden;
+}
+
+.mcu-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+}
+
+.mcu-search {
+    position: relative;
+}
+
+.mcu-search .bi {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+.mcu-search input {
+    width: 100%;
+    padding: 9px 12px 9px 34px;
+    background: var(--bg-medium);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 9px;
+    color: var(--text-primary);
+    font-size: 13px;
+}
+
+.mcu-search input:focus,
+.mcu-input:focus {
+    outline: none;
+    border-color: var(--gold);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 18%, transparent);
+}
+
+.mcu-tool-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    overflow-y: auto;
+    padding: 0 4px 24px 0;
+    min-height: 0;
+}
+
+.mcu-cat {
+    margin: 12px 0 4px 12px;
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    opacity: 0.75;
+}
+
+.mcu-tool-btn {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    padding: 8px 12px;
+    background: none;
+    border: none;
+    border-radius: 8px;
+    color: var(--text-secondary);
+    font-size: 13.5px;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+
+.mcu-tool-btn .bi {
+    width: 18px;
+    font-size: 15px;
+    text-align: center;
+}
+
+.mcu-tool-btn:hover {
+    background: var(--bg-medium);
+    color: var(--text-primary);
+}
+
+.mcu-tool-btn.active {
+    background: var(--bg-medium);
+    color: var(--gold);
+    font-weight: 600;
+}
+
+.mcu-tool-btn.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 7px;
+    bottom: 7px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--gold);
+}
+
+.mcu-panel {
+    min-width: 0;
+    overflow-y: auto;
+    padding: 0 10px 32px 0;
+}
+
+.mcu-panel-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 16px;
+    animation: settingsFadeIn 0.18s ease;
+}
+
+.mcu-panel-head h2 {
+    margin: 0 0 3px;
+    color: var(--text-primary);
+    font-size: 20px;
+    font-weight: 600;
+}
+
+.mcu-panel-head p {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+}
+
+.mcu-panel-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--gold) 14%, transparent);
+    color: var(--gold);
+    font-size: 21px;
+}
+
+.mcu-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    animation: settingsFadeIn 0.18s ease;
+}
+
+.mcu-overview-section {
+    margin-bottom: 20px;
+}
+
+.mcu-overview-section h3 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+}
+
+.mcu-overview-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 10px;
+}
+
+.mcu-overview-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px;
+    background: var(--bg-medium);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 12px;
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+    transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.mcu-overview-card:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+}
+
+.mcu-overview-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--gold) 14%, transparent);
+    color: var(--gold);
+    font-size: 17px;
+}
+
+.mcu-overview-text {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.mcu-overview-text strong {
+    font-size: 14px;
+}
+
+.mcu-overview-text small {
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+/* Bausteine */
+.mcu-card {
+    background: var(--bg-medium);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 12px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+[data-theme="light"] .mcu-card,
+[data-theme="light"] .mcu-overview-card {
+    border-color: rgba(0, 0, 0, 0.08);
+}
+
+.mcu-card h3,
+.mcu-card h4 {
+    margin: 0;
+    color: var(--text-primary);
+}
+
+.mcu-card h4 {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.mcu-sticky {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    box-shadow: 0 10px 18px -12px rgba(0, 0, 0, 0.6);
+}
+
+.mcu-center {
+    align-items: center;
+    text-align: center;
+}
+
+.mcu-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.mcu-wrap {
+    flex-wrap: wrap;
+}
+
+.mcu-row-end {
+    justify-content: flex-end;
+}
+
+.mcu-grow {
+    flex: 1;
+    min-width: 0;
+}
+
+.mcu-muted {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.mcu-mono {
+    font-family: ui-monospace, "JetBrains Mono", "Fira Code", monospace;
+}
+
+.mcu-label {
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    white-space: nowrap;
+}
+
+.mcu-value {
+    min-width: 54px;
+    color: var(--gold);
+    text-align: right;
+}
+
+.mcu-input {
+    padding: 9px 12px;
+    background: var(--bg-dark);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: 13.5px;
+    min-width: 0;
+}
+
+[data-theme="light"] .mcu-input,
+[data-theme="light"] .mcu-search input {
+    border-color: rgba(0, 0, 0, 0.15);
+}
+
+.mcu-input-small {
+    width: 120px;
+    flex: 0 0 auto;
+}
+
+.mcu-textarea {
+    width: 100%;
+    resize: vertical;
+    font-family: ui-monospace, "JetBrains Mono", "Fira Code", monospace;
+    line-height: 1.5;
+}
+
+.mcu-form-grid {
+    display: grid;
+    grid-template-columns: 150px minmax(0, 1fr);
+    align-items: center;
+    gap: 10px 14px;
+}
+
+.mcu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 9px 14px;
+    background: var(--bg-light);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+
+.mcu-btn:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--gold) 50%, transparent);
+}
+
+.mcu-btn:active:not(:disabled) {
+    transform: scale(0.97);
+}
+
+.mcu-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.mcu-btn-primary {
+    background: var(--gold);
+    border-color: transparent;
+    color: #1a1a1a;
+}
+
+.mcu-btn-primary:hover:not(:disabled) {
+    background: var(--gold-hover);
+    border-color: transparent;
+}
+
+.mcu-btn-small {
+    padding: 6px 10px;
+    font-size: 12px;
+}
+
+.mcu-btn-spinner,
+.mcu-loading .spinner {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: mcuSpin 0.7s linear infinite;
+}
+
+.mcu-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 30px;
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+.mcu-loading .spinner {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    color: var(--gold);
+}
+
+@keyframes mcuSpin {
+    to { transform: rotate(360deg); }
+}
+
+.mcu-icon-btn {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+
+.mcu-icon-btn:hover:not(:disabled) {
+    background: var(--bg-dark);
+    color: var(--gold);
+}
+
+.mcu-icon-btn:disabled {
+    opacity: 0.3;
+    cursor: default;
+}
+
+.mcu-segmented {
+    display: inline-flex;
+    padding: 3px;
+    gap: 2px;
+    background: var(--bg-dark);
+    border-radius: 9px;
+    align-self: flex-start;
+}
+
+.mcu-segmented button {
+    padding: 7px 12px;
+    background: none;
+    border: none;
+    border-radius: 7px;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.mcu-segmented button.active {
+    background: var(--bg-light);
+    color: var(--gold);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.mcu-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.mcu-chip {
+    padding: 5px 11px;
+    background: var(--bg-dark);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 999px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+    transition: border-color 0.15s, color 0.15s;
+}
+
+.mcu-chip:hover {
+    color: var(--text-primary);
+}
+
+.mcu-chip.active {
+    border-color: var(--gold);
+    color: var(--gold);
+}
+
+.mcu-gradient-chip {
+    color: #fff;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+    border: none;
+}
+
+.mcu-checks {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.mcu-checks-inline {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+
+.mcu-checks label,
+.mcu-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-primary);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.mcu-checks input,
+.mcu-check input {
+    accent-color: var(--gold);
+}
+
+.mcu-error {
+    padding: 14px 16px;
+    background: rgba(220, 60, 60, 0.12);
+    border: 1px solid rgba(220, 60, 60, 0.35);
+    border-radius: 10px;
+    color: #ff8a80;
+    font-size: 13px;
+}
+
+.mcu-empty-small {
+    padding: 14px;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    text-align: center;
+}
+
+.mcu-list {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    line-height: 1.7;
+}
+
+.mcu-card code,
+.mcu-list code,
+.mcu-muted code {
+    padding: 1px 5px;
+    background: var(--bg-dark);
+    border-radius: 4px;
+    font-size: 12px;
+}
+
+.mcu-output {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.mcu-output-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.mcu-output-actions {
+    display: flex;
+    gap: 2px;
+}
+
+.mcu-code {
+    margin: 0;
+    padding: 12px 14px;
+    max-height: 340px;
+    overflow: auto;
+    background: var(--bg-dark);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 9px;
+    color: var(--text-primary);
+    font-family: ui-monospace, "JetBrains Mono", "Fira Code", monospace;
+    font-size: 12.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-all;
+    user-select: text;
+}
+
+.mcu-command {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    background: var(--bg-dark);
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+
+.mcu-command code {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    background: none;
+    font-size: 12px;
+    word-break: break-all;
+}
+
+.mcu-command .bi {
+    color: var(--text-secondary);
+}
+
+.mcu-command:hover .bi {
+    color: var(--gold);
+}
+
+.mcu-code-chip {
+    padding: 3px 8px;
+    background: var(--bg-dark);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-family: ui-monospace, "JetBrains Mono", "Fira Code", monospace;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.mcu-code-chip:hover {
+    border-color: var(--gold);
+    color: var(--gold);
+}
+
+.mcu-kv {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 10px;
+}
+
+.mcu-kv > div {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 10px 12px;
+    background: var(--bg-dark);
+    border-radius: 9px;
+    min-width: 0;
+}
+
+.mcu-kv span {
+    color: var(--text-secondary);
+    font-size: 11.5px;
+}
+
+.mcu-kv strong {
+    color: var(--text-primary);
+    font-size: 13.5px;
+    overflow-wrap: anywhere;
+}
+
+.mcu-kv [data-copy-text] {
+    cursor: pointer;
+}
+
+.mcu-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.mcu-tag {
+    padding: 4px 9px;
+    background: var(--bg-dark);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-size: 12px;
+}
+
+.mcu-tag small {
+    color: var(--text-secondary);
+}
+
+.mcu-bad {
+    color: #ff8a80;
+}
+
+.mcu-badge {
+    padding: 4px 10px;
+    background: var(--bg-dark);
+    border-radius: 999px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.mcu-badge.good {
+    background: rgba(90, 200, 90, 0.18);
+    color: #7be07b;
+}
+
+.mcu-tip {
+    flex-direction: row;
+    align-items: center;
+}
+
+.mcu-tip > .bi {
+    color: var(--gold);
+    font-size: 22px;
+}
+
+.mcu-tip > div {
+    flex: 1;
+}
+
+.mcu-pixel,
+.mcu-skin-flat {
+    image-rendering: pixelated;
+}
+
+/* Minecraft-Text */
+.mcu-mc-text {
+    font-family: "Minecraft", "Monocraft", ui-monospace, "JetBrains Mono", monospace;
+    letter-spacing: 0.02em;
+}
+
+.mcu-mc-preview {
+    padding: 14px 16px;
+    min-height: 48px;
+    background: linear-gradient(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.55)), repeating-conic-gradient(#4a3826 0% 25%, #553f2b 0% 50%) 0 0 / 24px 24px;
+    border-radius: 9px;
+    font-size: 16px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.mcu-mc-preview-big {
+    font-size: 22px;
+    text-align: center;
+}
+
+.mc-bold { font-weight: 700; }
+.mc-italic { font-style: italic; }
+.mc-underlined { text-decoration: underline; }
+.mc-strike { text-decoration: line-through; }
+.mc-underlined.mc-strike { text-decoration: underline line-through; }
+
+.mcu-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.mcu-table th {
+    padding: 6px 8px;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 600;
+    text-align: left;
+}
+
+.mcu-table td {
+    padding: 6px 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    color: var(--text-primary);
+}
+
+.mcu-preview-cell {
+    padding: 6px 12px !important;
+    background: rgba(0, 0, 0, 0.45);
+    font-size: 15px;
+}
+
+.mcu-swatch {
+    display: inline-block;
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    vertical-align: middle;
+}
+
+/* Farbtext */
+.mcu-color-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+}
+
+.mcu-color-btn {
+    width: 24px;
+    height: 24px;
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: transform 0.1s;
+}
+
+.mcu-color-btn:hover {
+    transform: scale(1.15);
+}
+
+.mcu-toolbar-sep {
+    width: 1px;
+    height: 22px;
+    margin: 0 4px;
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.mcu-format-btn {
+    min-width: 30px;
+    height: 28px;
+    padding: 0 6px;
+    background: var(--bg-dark);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.mcu-format-btn:hover {
+    border-color: var(--gold);
+}
+
+.mcu-color-input {
+    width: 34px;
+    height: 28px;
+    padding: 0;
+    background: none;
+    border: none;
+    cursor: pointer;
+}
+
+.mcu-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.mcu-tabs button {
+    padding: 8px 12px;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.mcu-tabs button.active {
+    border-bottom-color: var(--gold);
+    color: var(--gold);
+}
+
+.mcu-gradient-stops {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.mcu-stop {
+    position: relative;
+}
+
+.mcu-stop input[type="color"] {
+    width: 44px;
+    height: 34px;
+    padding: 2px;
+    background: var(--bg-dark);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.mcu-stop button {
+    position: absolute;
+    top: -7px;
+    right: -7px;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    background: #c94040;
+    border: none;
+    border-radius: 50%;
+    color: #fff;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.mcu-symbol-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(42px, 1fr));
+    gap: 6px;
+}
+
+.mcu-symbol {
+    height: 42px;
+    background: var(--bg-dark);
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: 20px;
+    cursor: pointer;
+    transition: border-color 0.12s, transform 0.12s;
+}
+
+.mcu-symbol:hover {
+    border-color: var(--gold);
+    transform: scale(1.08);
+}
+
+/* Server */
+.mcu-server-entry {
+    display: flex;
+    gap: 12px;
+    padding: 10px;
+    background: rgba(0, 0, 0, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    color: #fff;
+}
+
+.mcu-server-entry-small {
+    align-self: stretch;
+}
+
+.mcu-server-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: 64px;
+    height: 64px;
+    background: rgba(255, 255, 255, 0.05);
+    color: #888;
+    font-size: 26px;
+}
+
+.mcu-server-icon img,
+.mcu-server-icon canvas {
+    width: 64px;
+    height: 64px;
+    image-rendering: pixelated;
+}
+
+.mcu-server-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    text-align: left;
+}
+
+.mcu-server-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.mcu-server-name {
+    font-family: "Minecraft", "Monocraft", ui-monospace, monospace;
+    font-size: 15px;
+}
+
+.mcu-server-players {
+    color: #aaa;
+    font-family: "Minecraft", "Monocraft", ui-monospace, monospace;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.mcu-server-players span {
+    color: #555;
+}
+
+.mcu-server-players .bi {
+    color: #55ff55;
+}
+
+.mcu-motd {
+    font-size: 14px;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.mcu-server-version {
+    font-size: 12px;
+    opacity: 0.8;
+}
+
+.mcu-server-offline {
+    flex-direction: row;
+    align-items: center;
+}
+
+.mcu-server-offline > .bi {
+    color: #ff8a80;
+    font-size: 26px;
+}
+
+.mcu-software-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 10px;
+}
+
+.mcu-software-grid-small {
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+
+.mcu-software {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 12px 14px;
+    background: var(--bg-medium);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 11px;
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s;
+}
+
+.mcu-card .mcu-software {
+    background: var(--bg-dark);
+}
+
+.mcu-software small {
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.mcu-software.active {
+    border-color: var(--gold);
+    box-shadow: inset 0 0 0 1px var(--gold);
+}
+
+.mcu-ram-result {
+    flex-direction: row;
+    align-items: center;
+    gap: 24px;
+}
+
+.mcu-ram-big {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 140px;
+}
+
+.mcu-ram-big span {
+    color: var(--gold);
+    font-size: 38px;
+    font-weight: 700;
+}
+
+.mcu-ram-big small {
+    color: var(--text-secondary);
+}
+
+.mcu-ram-details {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.mcu-ram-bar {
+    display: flex;
+    height: 14px;
+    overflow: hidden;
+    border-radius: 7px;
+    background: var(--bg-dark);
+}
+
+.mcu-ram-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.mcu-ram-legend i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 6px;
+    border-radius: 3px;
+}
+
+.mcu-icon-layout,
+.mcu-player-layout,
+.mcu-day-layout,
+.mcu-firework-layout {
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+}
+
+.mcu-dropzone {
+    position: relative;
+    width: 256px;
+    height: 256px;
+    border: 2px dashed rgba(255, 255, 255, 0.18);
+    border-radius: 10px;
+    background: repeating-conic-gradient(#2a2a2a 0% 25%, #333 0% 50%) 0 0 / 16px 16px;
+    overflow: hidden;
+    cursor: grab;
+}
+
+.mcu-dropzone.dragover {
+    border-color: var(--gold);
+}
+
+.mcu-dropzone canvas {
+    width: 100%;
+    height: 100%;
+}
+
+.mcu-dropzone-hint {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: var(--text-secondary);
+    font-size: 13px;
+    pointer-events: none;
+}
+
+.mcu-dropzone-hint .bi {
+    font-size: 32px;
+}
+
+/* Spieler */
+.mcu-viewer-card {
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--gold) 10%, var(--bg-medium)), var(--bg-medium));
+}
+
+.mcu-player-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.mcu-skin-flat {
+    width: 128px;
+    height: 128px;
+    background: repeating-conic-gradient(#2a2a2a 0% 25%, #333 0% 50%) 0 0 / 16px 16px;
+    border-radius: 8px;
+}
+
+.mcu-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.mcu-cape-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+}
+
+.mcu-cape {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 12px;
+    background: var(--bg-dark);
+    border-radius: 10px;
+}
+
+.mcu-cape canvas {
+    width: 100px;
+    height: 160px;
+    image-rendering: pixelated;
+}
+
+/* Items */
+.mcu-item-detail {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 40px;
+}
+
+.mcu-item-detail-icon {
+    width: 56px;
+    height: 56px;
+    image-rendering: pixelated;
+}
+
+.mcu-item-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 8px;
+}
+
+.mcu-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 10px 6px 8px;
+    background: var(--bg-medium);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 10px;
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: border-color 0.12s, transform 0.12s;
+}
+
+.mcu-item[hidden] {
+    display: none;
+}
+
+.mcu-item:hover,
+.mcu-item.active {
+    border-color: var(--gold);
+}
+
+.mcu-item canvas {
+    width: 40px;
+    height: 40px;
+    image-rendering: pixelated;
+}
+
+.mcu-item.no-icon canvas {
+    background: var(--bg-dark);
+    border-radius: 6px;
+}
+
+.mcu-item span {
+    max-width: 100%;
+    font-size: 12px;
+    line-height: 1.25;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+.mcu-item small {
+    max-width: 100%;
+    color: var(--text-secondary);
+    font-family: ui-monospace, monospace;
+    font-size: 10.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Inventar */
+.mcu-inventory {
+    --mcu-slot: 40px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 18px;
+    padding: 16px;
+    background: #c6c6c6;
+    border: 3px solid;
+    border-color: #fff #555 #555 #fff;
+    border-radius: 4px;
+}
+
+.mcu-inventory-player .mcu-inv-section:nth-child(n + 3) {
+    flex-basis: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.mcu-inv-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.mcu-inv-label {
+    color: #404040;
+    font-family: "Minecraft", "Monocraft", ui-monospace, monospace;
+    font-size: 12px;
+    text-align: left;
+}
+
+.mcu-inv-grid {
+    display: grid;
+    gap: 2px;
+}
+
+.mcu-slot {
+    display: grid;
+    place-items: center;
+    width: var(--mcu-slot);
+    height: var(--mcu-slot);
+    padding: 0;
+    background: #8b8b8b;
+    border: 2px solid;
+    border-color: #373737 #fff #fff #373737;
+    color: #fff;
+    font-family: "Minecraft", "Monocraft", ui-monospace, monospace;
+    font-size: 11px;
+    text-shadow: 1px 1px 0 #3f3f3f;
+    cursor: pointer;
+}
+
+.mcu-slot:hover {
+    background: #a9a9a9;
+}
+
+.mcu-inv-info {
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+/* Sounds */
+.mcu-sound-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.mcu-sound {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 12px;
+    background: var(--bg-medium);
+    border-radius: 9px;
+}
+
+.mcu-sound-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.mcu-sound-main code {
+    color: var(--text-primary);
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+}
+
+.mcu-sound-main small {
+    color: var(--text-secondary);
+    font-size: 11.5px;
+}
+
+.mcu-sound-variants {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    max-width: 50%;
+}
+
+.mcu-play {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    padding: 4px 8px 4px 5px;
+    background: var(--bg-dark);
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: var(--text-primary);
+    font-size: 11.5px;
+    cursor: pointer;
+}
+
+.mcu-play:hover,
+.mcu-play.playing {
+    border-color: var(--gold);
+    color: var(--gold);
+}
+
+.mcu-more {
+    align-self: center;
+    margin-top: 6px;
+}
+
+/* Tageszeit */
+.mcu-day-clock {
+    color: var(--text-primary);
+    font-size: 30px;
+    font-weight: 700;
+}
+
+.mcu-day-clock .bi {
+    color: var(--gold);
+}
+
+.mcu-day-events {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.mcu-day-event {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 12px;
+    background: var(--bg-dark);
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.mcu-day-event:hover {
+    border-color: var(--gold);
+}
+
+.mcu-day-event strong {
+    min-width: 52px;
+    color: var(--gold);
+    font-family: ui-monospace, monospace;
+}
+
+.mcu-day-event span:nth-child(2) {
+    min-width: 46px;
+    color: var(--text-secondary);
+}
+
+#mcu-day-dial {
+    width: 220px;
+    height: 220px;
+    image-rendering: pixelated;
+}
+
+/* Koordinaten */
+.mcu-coords {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.mcu-coords label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--gold);
+    font-weight: 700;
+}
+
+.mcu-coords input {
+    flex: 1;
+    width: 100%;
+}
+
+.mcu-slime-map {
+    display: grid;
+    grid-template-columns: repeat(15, 18px);
+    gap: 2px;
+    align-self: flex-start;
+}
+
+.mcu-slime-map span {
+    width: 18px;
+    height: 18px;
+    background: var(--bg-dark);
+    border-radius: 3px;
+}
+
+.mcu-slime-map span.slime {
+    background: #5fbf4a;
+}
+
+.mcu-slime-map span.here {
+    outline: 2px solid var(--gold);
+    outline-offset: 1px;
+}
+
+/* Farbstoffe */
+.mcu-dyes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.mcu-dye {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 2px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: transform 0.1s;
+}
+
+.mcu-dye:hover {
+    transform: scale(1.12);
+}
+
+.mcu-dye.active {
+    border-color: var(--gold);
+    box-shadow: 0 0 0 2px var(--gold);
+}
+
+/* Notenblöcke */
+.mcu-piano-wrap {
+    overflow-x: auto;
+    padding-bottom: 4px;
+}
+
+.mcu-piano {
+    --mcu-key: 42px;
+    --mcu-black: 28px;
+    position: relative;
+    width: calc(var(--mcu-key) * 15);
+    height: 150px;
+    margin: 0 auto;
+}
+
+.mcu-key {
+    position: absolute;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2px;
+    padding: 0 0 8px;
+    border: 1px solid #222;
+    cursor: pointer;
+    transition: background 0.08s, transform 0.08s;
+    font-family: ui-monospace, monospace;
+}
+
+.mcu-key.white {
+    width: var(--mcu-key);
+    height: 150px;
+    background: linear-gradient(#fafafa, #e3e3e3);
+    border-radius: 0 0 6px 6px;
+    color: #333;
+    font-size: 12px;
+    font-weight: 700;
+    z-index: 1;
+}
+
+.mcu-key.white small {
+    color: #888;
+    font-size: 10px;
+    font-weight: 400;
+}
+
+.mcu-key.black {
+    width: var(--mcu-black);
+    height: 92px;
+    background: linear-gradient(#333, #111);
+    border-radius: 0 0 5px 5px;
+    color: #ddd;
+    font-size: 11px;
+    z-index: 2;
+}
+
+.mcu-key.pressed,
+.mcu-key:active {
+    background: var(--gold);
+    color: #1a1a1a;
+}
+
+.mcu-nb-current {
+    color: var(--text-secondary);
+    font-size: 13px;
+    text-align: center;
+}
+
+.mcu-song {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-height: 44px;
+    padding: 8px;
+    background: var(--bg-dark);
+    border-radius: 9px;
+}
+
+.mcu-song-note {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 34px;
+    padding: 4px 5px;
+    background: var(--bg-medium);
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.mcu-song-note small {
+    color: var(--text-secondary);
+    font-size: 9.5px;
+    font-weight: 400;
+}
+
+.mcu-song-note.rest {
+    justify-content: center;
+    color: var(--text-secondary);
+}
+
+.mcu-song-note.playing {
+    border-color: var(--gold);
+    background: color-mix(in srgb, var(--gold) 25%, var(--bg-medium));
+}
+
+/* Banner */
+.mcu-banner-layout {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+}
+
+.mcu-banner-layout > .mcu-card {
+    position: sticky;
+    top: 0;
+}
+
+.mcu-banner-side {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+}
+
+#mcu-bn-preview {
+    width: 160px;
+    height: 320px;
+    border-radius: 4px;
+    filter: drop-shadow(0 10px 16px rgba(0, 0, 0, 0.45));
+}
+
+.mcu-layers {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.mcu-layer {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
+    background: var(--bg-dark);
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.mcu-layer.active {
+    border-color: var(--gold);
+}
+
+.mcu-pattern-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
+    gap: 6px;
+}
+
+.mcu-pattern {
+    position: relative;
+    padding: 4px;
+    background: var(--bg-dark);
+    border: 2px solid transparent;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.mcu-pattern canvas {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1 / 2;
+    image-rendering: pixelated;
+}
+
+.mcu-pattern .bi {
+    position: absolute;
+    top: 2px;
+    right: 3px;
+    color: var(--gold);
+    font-size: 8px;
+}
+
+.mcu-pattern:hover,
+.mcu-pattern.active {
+    border-color: var(--gold);
+}
+
+/* Feuerwerk */
+.mcu-firework-canvas {
+    width: 360px;
+    height: 300px;
+    border-radius: 10px;
+    background: #080a18;
+}
+
+.mcu-explosion {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    background: var(--bg-dark);
+    border-radius: 10px;
+}
+
+@media (max-width: 1100px) {
+    .mcu-icon-layout,
+    .mcu-player-layout,
+    .mcu-day-layout,
+    .mcu-firework-layout,
+    .mcu-banner-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .mcu-banner-layout > .mcu-card {
+        position: static;
+    }
+}

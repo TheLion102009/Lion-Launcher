@@ -6,6 +6,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::fs;
 
+use super::nbt;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorldInfo {
     pub name: String,
@@ -482,38 +484,105 @@ fn store_cached_server_status(address: &str, status: &ServerStatusResponse) {
     }
 }
 
+/// Vergleicht Serveradressen so, wie Minecraft sie auflöst
+/// (Groß-/Kleinschreibung egal, Standard-Port 25565 optional).
+pub fn same_server_address(a: &str, b: &str) -> bool {
+    fn normalize(address: &str) -> String {
+        let address = address.trim().to_ascii_lowercase();
+        let address = address.strip_suffix(":25565").unwrap_or(&address);
+        address.trim_end_matches('.').to_string()
+    }
+    normalize(a) == normalize(b)
+}
+
+/// Inhalt einer servers.dat: Name und Wurzel-Compound
+type ServerList = (Vec<u8>, nbt::Tag);
+
+/// Liest servers.dat verlustfrei (alle unbekannten Felder bleiben erhalten).
+/// Fehlt die Datei, gibt es eine leere Liste. Mit `repair` wird eine unlesbare Datei
+/// aus dem, was sich noch erkennen lässt, neu aufgebaut; ohne `repair` gibt es einen Fehler.
+async fn load_server_list(servers_dat: &Path, repair: bool) -> Result<ServerList> {
+    let empty = || (Vec::new(), nbt::Tag::Compound(Vec::new()));
+    if !servers_dat.exists() {
+        return Ok(empty());
+    }
+    let data = fs::read(servers_dat).await?;
+    if data.is_empty() {
+        return Ok(empty());
+    }
+    match nbt::read(&data) {
+        Ok(list) => Ok(list),
+        Err(e) if repair => {
+            tracing::warn!("servers.dat ist beschädigt ({}), wird neu aufgebaut", e);
+            let (name, mut root) = empty();
+            let entries = server_entries(&mut root).context("servers.dat konnte nicht neu aufgebaut werden")?;
+            for server in parse_servers_dat(&data)? {
+                let icon = server.icon_base64.as_deref().map(strip_data_url_prefix);
+                entries.push(server_entry(&server.name, &server.ip, icon));
+            }
+            Ok((name, root))
+        }
+        Err(e) => Err(e.context("servers.dat konnte nicht gelesen werden")),
+    }
+}
+
+/// Schreibt servers.dat atomar (erst Temp-Datei, dann umbenennen).
+async fn save_server_list(game_dir: &Path, (name, root): &ServerList) -> Result<()> {
+    fs::create_dir_all(game_dir).await?;
+    let servers_dat = game_dir.join("servers.dat");
+    let tmp = game_dir.join("servers.dat.lion-tmp");
+    fs::write(&tmp, nbt::write(name, root)).await?;
+    fs::rename(&tmp, &servers_dat).await?;
+    Ok(())
+}
+
+/// Die Einträge der Liste "servers" (wird angelegt, falls sie fehlt).
+fn server_entries(root: &mut nbt::Tag) -> Option<&mut Vec<nbt::Tag>> {
+    if root.get("servers").is_none() {
+        root.insert("servers", nbt::Tag::List(10, Vec::new()));
+    }
+    match root.get_mut("servers") {
+        Some(nbt::Tag::List(element_type, items)) if *element_type == 10 || items.is_empty() => {
+            *element_type = 10;
+            Some(items)
+        }
+        _ => None,
+    }
+}
+
+fn server_entry(name: &str, ip: &str, icon: Option<&str>) -> nbt::Tag {
+    let mut entry = nbt::Tag::Compound(vec![
+        (b"name".to_vec(), nbt::Tag::string(name)),
+        (b"ip".to_vec(), nbt::Tag::string(ip)),
+    ]);
+    if let Some(icon) = icon.filter(|icon| !icon.trim().is_empty()) {
+        entry.insert("icon", nbt::Tag::string(icon));
+    }
+    entry
+}
+
+fn entry_ip(entry: &nbt::Tag) -> Option<String> {
+    entry.get("ip").and_then(nbt::Tag::as_string)
+}
+
+fn strip_data_url_prefix(icon: &str) -> &str {
+    icon.split_once("base64,").map(|(_, data)| data).unwrap_or(icon)
+}
+
 /// Fügt einen Server zur servers.dat eines Profils hinzu
 pub async fn add_server(game_dir: &Path, name: &str, ip: &str) -> Result<()> {
-    let servers_dat = game_dir.join("servers.dat");
+    let mut list = load_server_list(&game_dir.join("servers.dat"), true).await?;
+    let entries = server_entries(&mut list.1).context("servers.dat hat ein unbekanntes Format")?;
 
-    // Lies existierende Server
-    let mut existing_servers = if servers_dat.exists() {
-        let data = fs::read(&servers_dat).await?;
-        parse_servers_dat(&data)?
-    } else {
-        Vec::new()
-    };
-
-    // Prüfe auf Duplikate
-    if existing_servers.iter().any(|s| s.ip == ip) {
+    if entries
+        .iter()
+        .any(|entry| entry_ip(entry).is_some_and(|existing| same_server_address(&existing, ip)))
+    {
         anyhow::bail!("Server mit dieser IP existiert bereits");
     }
 
-    existing_servers.push(ServerInfo {
-        name: name.to_string(),
-        ip: ip.to_string(),
-        icon_base64: None,
-        motd: None,
-        motd_html: None,
-        online_players: None,
-        max_players: None,
-        online: None,
-    });
-
-    // Schreibe neue servers.dat
-    let nbt_data = build_servers_dat(&existing_servers);
-    tokio::fs::create_dir_all(game_dir).await?;
-    fs::write(&servers_dat, &nbt_data).await?;
+    entries.push(server_entry(name, ip, None));
+    save_server_list(game_dir, &list).await?;
 
     tracing::info!("Server '{}' ({}) zur servers.dat hinzugefügt", name, ip);
     Ok(())
@@ -522,90 +591,72 @@ pub async fn add_server(game_dir: &Path, name: &str, ip: &str) -> Result<()> {
 /// Entfernt einen Server aus servers.dat
 pub async fn remove_server(game_dir: &Path, ip: &str) -> Result<()> {
     let servers_dat = game_dir.join("servers.dat");
-
     if !servers_dat.exists() {
         anyhow::bail!("servers.dat nicht gefunden");
     }
 
-    let data = fs::read(&servers_dat).await?;
-    let mut servers = parse_servers_dat(&data)?;
+    let mut list = load_server_list(&servers_dat, true).await?;
+    let entries = server_entries(&mut list.1).context("servers.dat hat ein unbekanntes Format")?;
 
-    let before = servers.len();
-    servers.retain(|s| s.ip != ip);
-
-    if servers.len() == before {
+    let before = entries.len();
+    entries.retain(|entry| entry_ip(entry).as_deref() != Some(ip));
+    if entries.len() == before {
         anyhow::bail!("Server nicht gefunden");
     }
 
-    let nbt_data = build_servers_dat(&servers);
-    fs::write(&servers_dat, &nbt_data).await?;
+    save_server_list(game_dir, &list).await?;
 
     tracing::info!("Server '{}' aus servers.dat entfernt", ip);
     Ok(())
 }
 
-/// Baut eine servers.dat im NBT-Format
-/// Format:
-/// TAG_Compound(""):
-///   TAG_List("servers", TAG_Compound):
-///     TAG_Compound(""):
-///       TAG_String("name"): ...
-///       TAG_String("ip"): ...
-fn build_servers_dat(servers: &[ServerInfo]) -> Vec<u8> {
-    let mut data = Vec::new();
+/// Sorgt dafür, dass ein Server sichtbar in der Liste steht. Fehlt er, wird er ganz oben
+/// eingefügt; ein nur versteckter Eintrag (Quick Play) wird sichtbar gemacht.
+/// Unlesbare Dateien werden nicht angefasst. Gibt zurück, ob etwas geändert wurde.
+pub async fn ensure_server(game_dir: &Path, name: &str, ip: &str) -> Result<bool> {
+    let mut list = load_server_list(&game_dir.join("servers.dat"), false).await?;
+    let entries = server_entries(&mut list.1).context("servers.dat hat ein unbekanntes Format")?;
 
-    // Root TAG_Compound (unnamed)
-    data.push(0x0A); // TAG_Compound type
-    write_nbt_string_tag_name(&mut data, ""); // leerer Name
-
-    // TAG_List "servers"
-    data.push(0x09); // TAG_List type
-    write_nbt_string_tag_name(&mut data, "servers");
-    data.push(0x0A); // Element-Typ: TAG_Compound
-                     // Anzahl der Einträge (big-endian i32)
-    let count = servers.len() as i32;
-    data.extend_from_slice(&count.to_be_bytes());
-
-    for server in servers {
-        // TAG_String "name"
-        data.push(0x08); // TAG_String type
-        write_nbt_string_tag_name(&mut data, "name");
-        write_nbt_string_value(&mut data, &server.name);
-
-        // TAG_String "ip"
-        data.push(0x08); // TAG_String type
-        write_nbt_string_tag_name(&mut data, "ip");
-        write_nbt_string_value(&mut data, &server.ip);
-
-        // TAG_String "icon" (optional)
-        if let Some(icon) = &server.icon_base64 {
-            if !icon.trim().is_empty() {
-                data.push(0x08); // TAG_String type
-                write_nbt_string_tag_name(&mut data, "icon");
-                write_nbt_string_value(&mut data, icon);
+    let existing = entries
+        .iter_mut()
+        .find(|entry| entry_ip(entry).is_some_and(|existing| same_server_address(&existing, ip)));
+    match existing {
+        Some(entry) => {
+            if !matches!(entry.get("hidden"), Some(nbt::Tag::Byte(v)) if *v != 0) {
+                return Ok(false);
             }
+            entry.insert("hidden", nbt::Tag::Byte(0));
         }
-
-        // TAG_End (Ende des Compound)
-        data.push(0x00);
+        None => entries.insert(0, server_entry(name, ip, None)),
     }
 
-    // TAG_End (Ende des Root-Compound)
-    data.push(0x00);
-
-    data
+    save_server_list(game_dir, &list).await?;
+    Ok(true)
 }
 
-fn write_nbt_string_tag_name(data: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
-    data.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
-    data.extend_from_slice(bytes);
-}
+/// Entfernt alle Einträge mit dieser Adresse, die (noch) den angegebenen Namen tragen.
+/// Selbst umbenannte Einträge bleiben stehen. Gibt die Anzahl entfernter Einträge zurück.
+pub async fn remove_named_server(game_dir: &Path, name: &str, ip: &str) -> Result<usize> {
+    let servers_dat = game_dir.join("servers.dat");
+    if !servers_dat.exists() {
+        return Ok(0);
+    }
 
-fn write_nbt_string_value(data: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
-    data.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
-    data.extend_from_slice(bytes);
+    let mut list = load_server_list(&servers_dat, false).await?;
+    let entries = server_entries(&mut list.1).context("servers.dat hat ein unbekanntes Format")?;
+
+    let before = entries.len();
+    entries.retain(|entry| {
+        let matches_ip = entry_ip(entry).is_some_and(|existing| same_server_address(&existing, ip));
+        let matches_name = entry.get("name").and_then(nbt::Tag::as_string).as_deref() == Some(name);
+        !(matches_ip && matches_name)
+    });
+    let removed = before - entries.len();
+
+    if removed > 0 {
+        save_server_list(game_dir, &list).await?;
+    }
+    Ok(removed)
 }
 
 /// Parst servers.dat (NBT Format)
@@ -741,5 +792,114 @@ pub fn format_size(bytes: u64) -> String {
         format!("{:.1} KB", bytes as f64 / KB as f64)
     } else {
         format!("{} B", bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("lion-servers-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn address_comparison_ignores_case_and_default_port() {
+        assert!(same_server_address("mc.lion-craft.net", "MC.Lion-Craft.net:25565"));
+        assert!(same_server_address(" mc.lion-craft.net. ", "mc.lion-craft.net"));
+        assert!(!same_server_address("mc.lion-craft.net:25566", "mc.lion-craft.net"));
+        assert!(!same_server_address("lion-craft.net", "mc.lion-craft.net"));
+    }
+
+    #[tokio::test]
+    async fn ensure_server_keeps_unknown_fields_and_inserts_on_top() {
+        let dir = test_dir("ensure");
+        // Vorhandene Liste mit Feldern, die der Launcher nicht kennt
+        let existing = nbt::Tag::Compound(vec![(
+            b"servers".to_vec(),
+            nbt::Tag::List(
+                10,
+                vec![nbt::Tag::Compound(vec![
+                    (b"name".to_vec(), nbt::Tag::string("Freunde")),
+                    (b"ip".to_vec(), nbt::Tag::string("friends.example.net")),
+                    (b"icon".to_vec(), nbt::Tag::string("iVBORw0KGgo=")),
+                    (b"acceptTextures".to_vec(), nbt::Tag::Byte(1)),
+                ])],
+            ),
+        )]);
+        std::fs::write(dir.join("servers.dat"), nbt::write(b"", &existing)).unwrap();
+
+        assert!(ensure_server(&dir, "LionCraft", "mc.lion-craft.net").await.unwrap());
+        // Zweiter Aufruf ändert nichts mehr
+        assert!(!ensure_server(&dir, "LionCraft", "mc.lion-craft.net").await.unwrap());
+
+        let (_, root) = nbt::read(&std::fs::read(dir.join("servers.dat")).unwrap()).unwrap();
+        let Some(nbt::Tag::List(_, entries)) = root.get("servers") else {
+            panic!("servers-Liste fehlt");
+        };
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entry_ip(&entries[0]).as_deref(), Some("mc.lion-craft.net"));
+        assert_eq!(entries[1].get("acceptTextures"), Some(&nbt::Tag::Byte(1)));
+        assert_eq!(entries[1].get("icon").and_then(nbt::Tag::as_string).as_deref(), Some("iVBORw0KGgo="));
+
+        // Die bisherige Anzeige-Logik findet beide Server
+        let parsed = parse_servers_dat(&std::fs::read(dir.join("servers.dat")).unwrap()).unwrap();
+        assert_eq!(parsed.len(), 2);
+
+        // Entfernen trifft nur den Eintrag mit unserem Namen
+        assert_eq!(remove_named_server(&dir, "LionCraft", "mc.lion-craft.net").await.unwrap(), 1);
+        assert_eq!(remove_named_server(&dir, "LionCraft", "mc.lion-craft.net").await.unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ensure_server_creates_missing_file_and_unhides_quick_play_entries() {
+        let dir = test_dir("create");
+        assert!(ensure_server(&dir, "LionCraft", "mc.lion-craft.net").await.unwrap());
+        assert!(dir.join("servers.dat").exists());
+
+        // Quick Play legt versteckte Einträge an -> sichtbar machen statt doppelt eintragen
+        let hidden = nbt::Tag::Compound(vec![(
+            b"servers".to_vec(),
+            nbt::Tag::List(
+                10,
+                vec![nbt::Tag::Compound(vec![
+                    (b"name".to_vec(), nbt::Tag::string("Minecraft Server")),
+                    (b"ip".to_vec(), nbt::Tag::string("MC.lion-craft.net:25565")),
+                    (b"hidden".to_vec(), nbt::Tag::Byte(1)),
+                ])],
+            ),
+        )]);
+        std::fs::write(dir.join("servers.dat"), nbt::write(b"", &hidden)).unwrap();
+        assert!(ensure_server(&dir, "LionCraft", "mc.lion-craft.net").await.unwrap());
+        let (_, root) = nbt::read(&std::fs::read(dir.join("servers.dat")).unwrap()).unwrap();
+        let Some(nbt::Tag::List(_, entries)) = root.get("servers") else {
+            panic!("servers-Liste fehlt");
+        };
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].get("hidden"), Some(&nbt::Tag::Byte(0)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ensure_server_leaves_unreadable_files_alone() {
+        let dir = test_dir("broken");
+        std::fs::write(dir.join("servers.dat"), b"kaputt").unwrap();
+        assert!(ensure_server(&dir, "LionCraft", "mc.lion-craft.net").await.is_err());
+        assert_eq!(std::fs::read(dir.join("servers.dat")).unwrap(), b"kaputt");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn add_and_remove_server_roundtrip() {
+        let dir = test_dir("add");
+        add_server(&dir, "Test", "play.example.net").await.unwrap();
+        assert!(add_server(&dir, "Test 2", "PLAY.example.net:25565").await.is_err());
+        remove_server(&dir, "play.example.net").await.unwrap();
+        assert!(remove_server(&dir, "play.example.net").await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

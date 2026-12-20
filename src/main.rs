@@ -57,6 +57,7 @@ fn main() {
             gui::friends::start(app.handle().clone());
             gui::discord::start();
             gui::background::start(app.handle().clone());
+            gui::lioncraft::start();
             Ok(())
         })
         // Läuft beim Schließen noch ein Spiel, im Hintergrund weiterlaufen (Discord-Status)
@@ -112,6 +113,15 @@ fn main() {
             // Settings
             gui::get_config,
             gui::save_config,
+            gui::lioncraft::set_lioncraft_server,
+            // MC Utilities
+            gui::mcutils::mcutils_save_file,
+            gui::mcutils::mcutils_server_info,
+            gui::mcutils::mcutils_player_profile,
+            gui::mcutils::mcutils_download_server_jar,
+            gui::mcutils::mcutils_item_catalog,
+            gui::mcutils::mcutils_sound_events,
+            gui::mcutils::mcutils_sound_file,
             gui::get_minecraft_versions,
             gui::get_fabric_versions,
             gui::get_quilt_versions,

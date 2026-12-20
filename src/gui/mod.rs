@@ -6,6 +6,8 @@ pub mod discord;
 pub mod external_links;
 pub mod friends;
 pub mod icon_textures;
+pub mod lioncraft;
+pub mod mcutils;
 pub mod mod_browser;
 pub mod mod_updates;
 pub mod pack_sync;
@@ -1606,6 +1608,10 @@ pub async fn get_servers(
     let profile = profiles
         .get_profile(&profile_id)
         .ok_or_else(|| "Profile not found".to_string())?;
+
+    if profile.loader.loader != crate::types::version::ModLoader::Horizon {
+        lioncraft::ensure_in_game_dir(&profile.game_dir).await;
+    }
 
     crate::core::minecraft::worlds::get_servers(&profile.game_dir)
         .await

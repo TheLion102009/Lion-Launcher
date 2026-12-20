@@ -69,6 +69,18 @@ fn read_textures(jar: &PathBuf, paths: &[String]) -> Result<HashMap<String, Stri
     Ok(found)
 }
 
+/// Neuestes vorhandenes Client-JAR; gibt es keins, wird das der neuesten Version geladen.
+pub(crate) async fn client_jar() -> Result<PathBuf, String> {
+    match newest_client_jar() {
+        Some(jar) => Ok(jar),
+        None => crate::core::minecraft::MinecraftLauncher::new()
+            .map_err(|e| e.to_string())?
+            .ensure_latest_release_client()
+            .await
+            .map_err(|e| format!("Minecraft-Texturen konnten nicht geladen werden: {e}")),
+    }
+}
+
 /// Liefert die angefragten Texturen als Data-URLs; fehlende (andere Version) werden weggelassen.
 #[tauri::command]
 pub async fn get_icon_textures(paths: Vec<String>) -> Result<HashMap<String, String>, String> {
@@ -97,14 +109,7 @@ pub async fn get_icon_textures(paths: Vec<String>) -> Result<HashMap<String, Str
         return Ok(result);
     }
 
-    let jar = match newest_client_jar() {
-        Some(jar) => jar,
-        None => crate::core::minecraft::MinecraftLauncher::new()
-            .map_err(|e| e.to_string())?
-            .ensure_latest_release_client()
-            .await
-            .map_err(|e| format!("Minecraft-Texturen konnten nicht geladen werden: {e}"))?,
-    };
+    let jar = client_jar().await?;
     let found = tokio::task::spawn_blocking(move || read_textures(&jar, &missing))
         .await
         .map_err(|e| e.to_string())??;

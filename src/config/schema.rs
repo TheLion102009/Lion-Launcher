@@ -10,6 +10,9 @@ pub struct LauncherConfig {
     pub appearance: AppearanceSettings,
     #[serde(default)]
     pub privacy: PrivacySettings,
+    /// LionCraft-Server (mc.lion-craft.net) automatisch in die Serverliste aller Profile eintragen
+    #[serde(default = "enabled")]
+    pub lioncraft_server: bool,
 }
 
 /// Funktionen, die ohne direkte Aktion Verbindungen ins Internet aufbauen (siehe PRIVACY.md).
@@ -77,6 +80,7 @@ impl Default for LauncherConfig {
             mod_sources: ModSources::default(),
             appearance: AppearanceSettings::default(),
             privacy: PrivacySettings::default(),
+            lioncraft_server: true,
         }
     }
 }

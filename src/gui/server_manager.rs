@@ -982,6 +982,30 @@ pub(crate) async fn download_to_path(url: &str, output_path: &Path) -> Result<()
         .map_err(|e| format!("Konnte Datei nicht verschieben: {}", e))
 }
 
+/// Laedt nur die Server-JAR (neuester Build) herunter, ohne ein Server-Profil anzulegen
+/// (Werkzeug "Server Jars" in den MC Utilities).
+pub(crate) async fn download_standalone_server_jar(
+    software: &str,
+    minecraft_version: &str,
+    output_path: &Path,
+) -> Result<(), String> {
+    let profile = ServerProfile::new(
+        String::new(),
+        ServerMode::Plugins,
+        software.to_string(),
+        minecraft_version.to_string(),
+        "latest".to_string(),
+        25565,
+    );
+    match software {
+        "paper" | "folia" => download_papermc_server_jar(software, &profile, output_path).await,
+        "purpur" => download_purpur_server_jar(&profile, output_path).await,
+        "fabric" => download_fabric_server_jar(&profile, output_path).await,
+        "vanilla" => download_vanilla_server_jar(&profile, output_path).await,
+        other => Err(format!("Fuer '{}' gibt es keinen direkten JAR-Download", other)),
+    }
+}
+
 async fn download_vanilla_server_jar(profile: &ServerProfile, output_path: &Path) -> Result<(), String> {
     let client = MojangClient::new().map_err(|e| e.to_string())?;
     let manifest = client

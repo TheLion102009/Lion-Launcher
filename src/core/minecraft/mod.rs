@@ -3,6 +3,7 @@
 mod forge;
 mod installer;
 pub(crate) mod jvm_args;
+pub mod nbt;
 mod neoforge;
 pub mod worlds;
 
@@ -678,6 +679,9 @@ impl MinecraftLauncher {
         let version = &profile.minecraft_version;
         let game_dir = Path::new(&profile.game_dir);
         let loader = &profile.loader.loader;
+
+        // LionCraft-Server in die Serverliste (falls in den Einstellungen aktiv)
+        crate::gui::lioncraft::ensure_in_game_dir(game_dir).await;
 
         tracing::info!(
             "Preparing Minecraft {} with {:?} for {} (UUID: {})",

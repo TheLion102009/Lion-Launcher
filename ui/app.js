@@ -1072,6 +1072,13 @@ function switchPage(page, options = {}) {
         openedFromProfile = false;
     }
 
+    // MC Utilities: beim Öffnen laden, beim Verlassen Animationen/Audio stoppen
+    if (page === 'utils') {
+        if (typeof initMcUtils === 'function') initMcUtils();
+    } else if (typeof suspendMcUtils === 'function') {
+        suspendMcUtils();
+    }
+
     // Initialize skin viewer when the skins page is opened
     if (page === 'skins') {
         setTimeout(() => {
@@ -14563,7 +14570,34 @@ async function savePrivacySetting(key, value) {
     await invoke('save_config', { config });
 }
 
+// LionCraft-Server in allen Profilen (Standard: an) – das Backend trägt ihn ein bzw. entfernt ihn
+async function initLionCraftSetting() {
+    const input = document.getElementById('settings-lioncraft-server');
+    if (!input) return;
+    try {
+        const config = await invoke('get_config');
+        input.checked = config?.lioncraft_server !== false;
+    } catch (_e) {
+        input.checked = true;
+    }
+    input.addEventListener('change', async () => {
+        const enabled = input.checked;
+        input.disabled = true;
+        try {
+            const changed = await invoke('set_lioncraft_server', { enabled });
+            const key = enabled ? 'toast_lioncraft_added' : 'toast_lioncraft_removed';
+            showToast(t(key).replace('{count}', changed), 'success', 3500);
+        } catch (error) {
+            input.checked = !enabled;
+            showToast('Einstellung konnte nicht gespeichert werden: ' + error, 'error', 4000);
+        } finally {
+            input.disabled = false;
+        }
+    });
+}
+
 async function initPrivacySettings() {
+    initLionCraftSetting();
     const settings = await getPrivacySettings();
     const toggles = [
         ['privacy-auto-update', 'auto_update_check', 'Automatische Update-Prüfung'],
