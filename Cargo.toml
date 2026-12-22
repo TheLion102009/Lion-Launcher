@@ -44,6 +44,7 @@ iroh = "1.4"
 iroh-dns = "1.4"
 # Signaturen der Horizon-Mods (Minisign)
 minisign-verify = "0.3"
+rodio = { version = "0.23", default-features = false, features = ["playback", "vorbis"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

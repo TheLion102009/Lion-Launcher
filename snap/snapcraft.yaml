@@ -54,6 +54,7 @@ parts:
       - librsvg2-dev
       - libssl-dev
       - libsoup-3.0-dev
+      - libasound2-dev
       - pkg-config
       - curl
       - wget
@@ -71,6 +72,7 @@ parts:
       - libcairo2
       - libatk1.0-0
       - libjavascriptcoregtk-4.1-0
+      - libasound2
     override-build: |
       # ── Rust / Cargo einrichten ──────────────────────────────────────────
       # Priorität 1: $HOME/.cargo/bin (GH-Actions dtolnay/rust-toolchain)

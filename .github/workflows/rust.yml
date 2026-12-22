@@ -49,7 +49,7 @@ jobs:
         run: |
           bash .github/scripts/apt-install.sh \
             libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev patchelf
+            libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libasound2-dev patchelf
 
       - name: Rust Toolchain (stable + rustfmt + clippy)
         uses: dtolnay/rust-toolchain@stable
@@ -139,7 +139,7 @@ jobs:
         run: |
           bash .github/scripts/apt-install.sh \
             libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev \
+            libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libasound2-dev \
             patchelf curl wget file rpm fakeroot dpkg-dev squashfs-tools
 
       - uses: dtolnay/rust-toolchain@stable
@@ -221,7 +221,7 @@ jobs:
         run: |
           bash .github/scripts/apt-install.sh \
             libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev \
+            libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libasound2-dev \
             patchelf curl wget file
 
       - name: Snapd initialisieren & Snapcraft installieren
@@ -272,7 +272,7 @@ jobs:
         run: |
           bash .github/scripts/apt-install.sh \
             libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev \
+            libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libasound2-dev \
             patchelf curl wget file flatpak flatpak-builder
 
       - name: Flatpak SDKs cachen
@@ -359,7 +359,7 @@ jobs:
         run: |
           pacman -S --noconfirm --needed \
             base-devel rust cargo git webkit2gtk-4.1 gtk3 \
-            libappindicator-gtk3 librsvg pkgconf openssl libsoup3 \
+            libappindicator-gtk3 librsvg pkgconf openssl libsoup3 alsa-lib \
             curl wget file
 
       - uses: actions/checkout@v4
@@ -430,7 +430,7 @@ jobs:
           arch=('x86_64')
           url="https://github.com/REPO_PLACEHOLDER"
           license=('MIT')
-          depends=('webkit2gtk-4.1' 'gtk3' 'libappindicator-gtk3' 'librsvg')
+          depends=('webkit2gtk-4.1' 'gtk3' 'libappindicator-gtk3' 'librsvg' 'alsa-lib')
           optdepends=(
               'jdk17-openjdk: Minecraft 1.17+'
               'jdk21-openjdk: Minecraft 1.21+'

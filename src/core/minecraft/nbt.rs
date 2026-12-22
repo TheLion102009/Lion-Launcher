@@ -198,8 +198,10 @@ impl Reader<'_> {
                 let bytes = self.take(len.checked_mul(4).ok_or_else(|| anyhow::anyhow!("NBT-Array zu groß"))?)?;
                 Tag::IntArray(
                     bytes
-                        .chunks_exact(4)
-                        .map(|c| i32::from_be_bytes([c[0], c[1], c[2], c[3]]))
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|c| i32::from_be_bytes(*c))
                         .collect(),
                 )
             }
@@ -208,8 +210,10 @@ impl Reader<'_> {
                 let bytes = self.take(len.checked_mul(8).ok_or_else(|| anyhow::anyhow!("NBT-Array zu groß"))?)?;
                 Tag::LongArray(
                     bytes
-                        .chunks_exact(8)
-                        .map(|c| i64::from_be_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+                        .as_chunks::<8>()
+                        .0
+                        .iter()
+                        .map(|c| i64::from_be_bytes(*c))
                         .collect(),
                 )
             }

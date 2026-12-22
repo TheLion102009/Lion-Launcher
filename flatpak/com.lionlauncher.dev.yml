@@ -17,6 +17,8 @@ finish-args:
   - --socket=wayland
   # GPU-Zugriff (für JavaFX / Minecraft Rendering)
   - --device=dri
+  # Ton (Sounds im Launcher und im Spiel)
+  - --socket=pulseaudio
   # Home-Verzeichnis (Profiles, JVM, Minecraft-Instanzen)
   - --filesystem=home
   # Secrets (z.B. Keyring für Microsoft-Auth)

@@ -2899,14 +2899,20 @@ void* flite_voice_load(const char* p)                    { return (void*)0; }
             .latest
             .map(|l| l.release)
             .ok_or_else(|| anyhow::anyhow!("Keine aktuelle Version im Manifest"))?;
-        let info = self.get_version_info(&release).await?;
+        self.ensure_client_jar(&release).await
+    }
+
+    /// Client-JAR einer Vanilla-Version (wird geladen, falls es noch fehlt).
+    pub async fn ensure_client_jar(&self, version: &str) -> Result<PathBuf> {
         let jar = defaults::versions_dir()
-            .join(&release)
-            .join(format!("{release}.jar"));
-        if !jar.exists() {
-            self.download_verified(&info.downloads.client.url, &jar, &info.downloads.client.sha1)
-                .await?;
+            .join(version)
+            .join(format!("{version}.jar"));
+        if jar.is_file() {
+            return Ok(jar);
         }
+        let info = self.get_version_info(version).await?;
+        self.download_verified(&info.downloads.client.url, &jar, &info.downloads.client.sha1)
+            .await?;
         Ok(jar)
     }
 

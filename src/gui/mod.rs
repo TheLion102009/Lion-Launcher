@@ -1,4 +1,5 @@
 pub mod background;
+pub mod capes;
 pub mod auth;
 pub mod components;
 pub mod content_share;

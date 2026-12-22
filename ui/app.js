@@ -10929,6 +10929,8 @@ async function loadSkinToViewer(uuid) {
             // Skin-Textur über Rust proxen (CORS-sicher)
             const skinDataUrl = await invoke('get_skin_texture', { uuid: uuid });
             skinViewer.loadSkin(skinDataUrl);
+            if (activeAccount && uuid === activeAccount.uuid) applyActiveCapeToViewer();
+            else skinViewer.resetCape?.();
         } catch (e) {
             debugLog('Skin proxy failed, trying direct URL: ' + e, 'warning');
             try {
@@ -11018,6 +11020,108 @@ function updateSkinPage() {
 
     renderRecentSkins();
     renderSavedSkins();
+    loadCapes();
+}
+
+// ==================== CAPES ====================
+
+let ownedCapes = null;
+let capesLoadedFor = null;
+
+/** Vorderseite eines Capes (10×16 Pixel bei 64×32-Texturen) pixelgenau zeichnen. */
+function drawCapeFront(canvas, img) {
+    const unit = img.width / 64;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, unit, unit, 10 * unit, 16 * unit, 0, 0, canvas.width, canvas.height);
+}
+
+/** Aktives Cape am eigenen Skin im 3D-Viewer zeigen (bei fremden Skins kein Cape). */
+function applyActiveCapeToViewer() {
+    if (!skinViewer || typeof skinViewer.resetCape !== 'function') return;
+    const active = currentViewingUuid === null ? ownedCapes?.find(cape => cape.active && cape.texture) : null;
+    try {
+        if (active) skinViewer.loadCape(active.texture);
+        else skinViewer.resetCape();
+    } catch (error) {
+        debugLog('Cape konnte nicht angezeigt werden: ' + error, 'warning');
+    }
+}
+
+function renderCapes() {
+    const list = document.getElementById('capes-list');
+    if (!list || !ownedCapes) return;
+    if (!ownedCapes.length) {
+        list.innerHTML = `<p class="capes-empty">${escapeHtml(t('capes_empty'))}</p>`;
+        return;
+    }
+    const noneActive = !ownedCapes.some(cape => cape.active);
+    list.innerHTML = `
+        <button type="button" class="cape-tile ${noneActive ? 'active' : ''}" data-cape="">
+            <span class="cape-none"><i class="bi bi-slash-circle"></i></span>
+            <span class="cape-name">${escapeHtml(t('capes_none'))}</span>
+        </button>
+        ${ownedCapes.map(cape => `
+            <button type="button" class="cape-tile ${cape.active ? 'active' : ''}" data-cape="${escapeAttr(cape.id)}" title="${escapeAttr(cape.alias)}">
+                <canvas width="40" height="64"></canvas>
+                <span class="cape-name">${escapeHtml(cape.alias)}</span>
+            </button>`).join('')}`;
+    ownedCapes.forEach(cape => {
+        if (!cape.texture) return;
+        const img = new Image();
+        img.onload = () => {
+            const canvas = list.querySelector(`[data-cape="${CSS.escape(cape.id)}"] canvas`);
+            if (canvas) drawCapeFront(canvas, img);
+        };
+        img.src = cape.texture;
+    });
+    list.querySelectorAll('.cape-tile').forEach(tile => {
+        tile.addEventListener('click', () => selectCape(tile.dataset.cape || null));
+    });
+}
+
+/** Capes des aktiven Accounts laden (pro Account zwischengespeichert). */
+async function loadCapes(force = false) {
+    const list = document.getElementById('capes-list');
+    if (!list) return;
+    if (!activeAccount || !activeAccount.is_microsoft) {
+        ownedCapes = null;
+        capesLoadedFor = null;
+        list.innerHTML = `<p class="capes-empty">${escapeHtml(t('capes_only_microsoft'))}</p>`;
+        applyActiveCapeToViewer();
+        return;
+    }
+    if (!force && ownedCapes && capesLoadedFor === activeAccount.uuid) {
+        renderCapes();
+        applyActiveCapeToViewer();
+        return;
+    }
+    list.innerHTML = `<p class="capes-empty">${escapeHtml(t('capes_loading'))}</p>`;
+    try {
+        ownedCapes = await invoke('get_owned_capes');
+        capesLoadedFor = activeAccount.uuid;
+        renderCapes();
+        applyActiveCapeToViewer();
+    } catch (error) {
+        list.innerHTML = `<p class="capes-empty">${escapeHtml(t('capes_failed').replace('{error}', error))}</p>`;
+    }
+}
+
+async function selectCape(capeId) {
+    const list = document.getElementById('capes-list');
+    list?.classList.add('busy');
+    try {
+        ownedCapes = await invoke('set_active_cape', { capeId });
+        renderCapes();
+        currentViewingUuid = null;
+        applyActiveCapeToViewer();
+        showToast(t(capeId ? 'capes_changed' : 'capes_removed'), 'success', 2500);
+    } catch (error) {
+        showToast(t('capes_change_failed').replace('{error}', error), 'error', 5000);
+    } finally {
+        list?.classList.remove('busy');
+    }
 }
 
 async function searchPlayerSkin() {

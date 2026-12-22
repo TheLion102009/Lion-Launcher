@@ -318,6 +318,16 @@
                                 </div>
                             </div>
                             
+                            <!-- Capes des eigenen Microsoft-Accounts -->
+                            <div class="capes-card">
+                                <div class="capes-head">
+                                    <h3 data-i18n="capes_title">Capes</h3>
+                                    <button type="button" class="capes-refresh" onclick="loadCapes(true)" title="↻"><i class="bi bi-arrow-clockwise"></i></button>
+                                </div>
+                                <p class="capes-hint" data-i18n="capes_hint">Click a cape to wear it.</p>
+                                <div id="capes-list" class="capes-list"></div>
+                            </div>
+
                             <!-- Skin Suche -->
                             <div style="background: var(--bg-medium); border-radius: 10px; padding: 20px; flex: 1; overflow: hidden; display: flex; flex-direction: column;">
                                 <h3 style="color: var(--gold); margin: 0 0 15px 0;" data-i18n="player_skin_view">Spieler-Skin anzeigen</h3>
@@ -353,10 +363,6 @@
                 </div>
                 <div class="content mcu-layout">
                     <nav class="mcu-nav" aria-label="MC Utilities">
-                        <div class="mcu-search">
-                            <i class="bi bi-search"></i>
-                            <input type="search" id="mcu-search" data-i18n-placeholder="utils_search" placeholder="Werkzeug suchen..." aria-label="Werkzeug suchen" spellcheck="false">
-                        </div>
                         <div id="mcu-tool-list" class="mcu-tool-list"></div>
                     </nav>
                     <section id="mcu-panel" class="mcu-panel" aria-live="polite"></section>
@@ -657,6 +663,18 @@
 
     <script src="i18n.js"></script>
     <script src="app.js"></script>
-    <script src="mcutils.js"></script>
+    <!-- MC Utilities -->
+    <script src="mcutils/core.js"></script>
+    <script src="mcutils/models.js"></script>
+    <script src="mcutils/pixel-editor.js"></script>
+    <script src="mcutils/items.js"></script>
+    <script src="mcutils/pack-creator.js"></script>
+    <script src="mcutils/pack-converter.js"></script>
+    <script src="mcutils/server.js"></script>
+    <script src="mcutils/text.js"></script>
+    <script src="mcutils/sounds.js"></script>
+    <script src="mcutils/world.js"></script>
+    <script src="mcutils/designer.js"></script>
+    <script src="mcutils/i18n.js"></script>
 </body>
 </html>

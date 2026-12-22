@@ -61,7 +61,7 @@
         "bundleMediaFramework": true
       },
       "deb": {
-        "depends": ["libgtk-3-0", "libwebkit2gtk-4.1-0", "libayatana-appindicator3-1"],
+        "depends": ["libgtk-3-0", "libwebkit2gtk-4.1-0", "libayatana-appindicator3-1", "libasound2"],
         "section": "games",
         "priority": "optional",
         "desktopTemplate": "pkg/linux/lion-launcher.desktop.hbs",
@@ -73,6 +73,7 @@
         }
       },
       "rpm": {
+        "depends": ["alsa-lib"],
         "release": "1",
         "epoch": 0,
         "desktopTemplate": "pkg/linux/lion-launcher.desktop.hbs",

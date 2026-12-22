@@ -18,6 +18,7 @@ depends=(
     'cairo'
     'gdk-pixbuf2'
     'atk'
+    'alsa-lib'
 )
 makedepends=(
     'rust'
