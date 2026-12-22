@@ -159,6 +159,8 @@ async fn prepare_build(check_owner: bool, pinned: Option<&str>) -> Result<Ready,
         }
         None => current_build().await?,
     };
+    // Ältere Importe (ohne Ausführen-Recht) reparieren, bevor ein Programm gestartet wird
+    build::ensure_executable(&build::build_dir(&build_id));
     let client = build::client_api(&build_id).await?;
     let prepare_api = build::prepare_api(&build_id).await?;
     let resources = build::resources_dir(&build_id);

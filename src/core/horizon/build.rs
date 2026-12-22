@@ -1050,6 +1050,7 @@ async fn import_archive(path: &Path, allow_unsigned: bool) -> Result<InstalledBu
         ));
     }
 
+    ensure_executable(&root);
     let api: ClientApi = query_api(
         &root.join(client_name),
         &root.join(".lion-client-api.json"),
@@ -1107,6 +1108,84 @@ fn program_name(base: &str) -> String {
     format!("{base}{}", std::env::consts::EXE_SUFFIX)
 }
 
+/// Programme eines Builds: das Spiel und seine Begleitprogramme.
+fn program_files() -> impl Iterator<Item = String> {
+    [client_file_name().to_string(), program_name("horizon-official")]
+        .into_iter()
+        .chain(COMPANIONS.iter().map(|companion| program_name(companion)))
+}
+
+/// Setzt unter Linux/macOS das Ausführen-Recht der Programme eines Build-Ordners.
+/// Browser-Downloads und GitHub-Actions-Artefakte (ZIPs ohne Unix-Rechte) verlieren es –
+/// dann scheitert jeder Start mit „Keine Berechtigung (os error 13)“.
+pub(crate) fn ensure_executable(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for name in program_files() {
+            let path = dir.join(name);
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let mode = meta.permissions().mode();
+            // Ausführen überall dort erlauben, wo Lesen erlaubt ist (mindestens für den Besitzer)
+            let wanted = mode | ((mode & 0o444) >> 2) | 0o100;
+            if wanted != mode {
+                if let Err(e) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(wanted)) {
+                    tracing::warn!("{} ist nicht ausführbar und lässt sich nicht ändern: {e}", path.display());
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+/// Für welches System ein Programm gebaut ist (an den ersten Bytes, ohne es zu starten).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProgramSystem {
+    Windows,
+    Linux,
+    MacOs,
+    Unknown,
+}
+
+impl ProgramSystem {
+    fn of(path: &Path) -> std::io::Result<Self> {
+        use std::io::Read;
+        let mut magic = [0u8; 4];
+        let read = std::fs::File::open(path)?.read(&mut magic)?;
+        Ok(match &magic[..read] {
+            [b'M', b'Z', ..] => Self::Windows,
+            [0x7f, b'E', b'L', b'F'] => Self::Linux,
+            [0xfe, 0xed, 0xfa, 0xce | 0xcf] | [0xce | 0xcf, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe] => Self::MacOs,
+            _ => Self::Unknown,
+        })
+    }
+
+    fn current() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else {
+            Self::Linux
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Windows => "Windows",
+            Self::Linux => "Linux",
+            Self::MacOs => "macOS",
+            Self::Unknown => "?",
+        }
+    }
+}
+
 /// Wurzelordner eines gebauten Spiels: in einem Build-Ordner liegt `research-lock.json` neben
 /// dem Programm, in einem Horizon-Quellcode ein paar Ebenen darüber (`target/release`).
 fn build_root_of(program_dir: &Path) -> Option<PathBuf> {
@@ -1129,7 +1208,12 @@ async fn launch_api_of(program: &Path) -> Result<ClientApi, String> {
     let output = tokio::time::timeout(Duration::from_secs(30), command.output())
         .await
         .map_err(|_| "Das Programm antwortet nicht wie ein Horizon-Spiel".to_string())?
-        .map_err(|e| format!("Das Programm konnte nicht gestartet werden: {e}"))?;
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::PermissionDenied => format!(
+                "Das Programm darf nicht ausgeführt werden ({e}). Liegt der Launcher-Ordner auf einem Laufwerk mit „noexec“?"
+            ),
+            _ => format!("Das Programm konnte nicht gestartet werden: {e}"),
+        })?;
     let api: Option<ClientApi> = output
         .status
         .success()
@@ -1309,6 +1393,16 @@ async fn import_executable(program: &Path, allow_unsigned: bool) -> Result<Insta
                 .into(),
         );
     }
+    // Eine Windows-.exe läuft unter Linux nicht (und umgekehrt) – klar sagen statt „Keine Berechtigung“
+    let system = ProgramSystem::of(program).map_err(|e| e.to_string())?;
+    if system != ProgramSystem::Unknown && system != ProgramSystem::current() {
+        return Err(format!(
+            "Das ist die {}-Version des Spiels – auf diesem Rechner läuft nur die {}-Version ({}).",
+            system.label(),
+            ProgramSystem::current().label(),
+            client_file_name()
+        ));
+    }
     let program_dir = program
         .parent()
         .ok_or("Ungültiger Pfad")?
@@ -1349,6 +1443,7 @@ async fn import_executable(program: &Path, allow_unsigned: bool) -> Result<Insta
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("Die Spielversion konnte nicht kopiert werden: {e}"))?;
         // Erst jetzt starten: im fertigen Ordner liegen die Bibliotheken, die das Spiel braucht
+        ensure_executable(&staging.dir);
         let api = launch_api_of(&staging.dir.join(client_file_name())).await?;
         let name = if api.horizon.trim().is_empty() {
             "Eigene Spielversion".to_string()
@@ -1595,6 +1690,57 @@ aa9bf9383ae4e926d5f9c2ca8be997e843a6cf590fc3c8c04162a26718adeabd  horizon-source
         // Nur was ein Release mitbringt – kein übriger Quellcode, keine Debug-Dateien
         assert!(!dest.join("crates").join("horizon-client").exists());
         assert!(!dest.join("horizon_official.pdb").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn recognizes_the_system_of_a_program() {
+        let dir = std::env::temp_dir().join(format!("lion-horizon-system-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        assert_eq!(ProgramSystem::of(&write("win.exe", b"MZ\x90\x00rest")).unwrap(), ProgramSystem::Windows);
+        assert_eq!(ProgramSystem::of(&write("linux", b"\x7fELF\x02\x01")).unwrap(), ProgramSystem::Linux);
+        assert_eq!(ProgramSystem::of(&write("mac", &[0xcf, 0xfa, 0xed, 0xfe, 7])).unwrap(), ProgramSystem::MacOs);
+        assert_eq!(ProgramSystem::of(&write("text", b"#!")).unwrap(), ProgramSystem::Unknown);
+        assert_eq!(ProgramSystem::of(&write("empty", b"")).unwrap(), ProgramSystem::Unknown);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn imported_programs_become_executable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("lion-horizon-exec-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Wie aus einem GitHub-Actions-Artefakt: nur lesbar
+        for name in [client_file_name().to_string(), program_name("horizon-prepare"), "notes.txt".to_string()] {
+            std::fs::write(dir.join(&name), b"x").unwrap();
+            std::fs::set_permissions(dir.join(&name), std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        ensure_executable(&dir);
+        let mode = |name: &str| std::fs::metadata(dir.join(name)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(client_file_name()), 0o755);
+        assert_eq!(mode(&program_name("horizon-prepare")), 0o755);
+        // Andere Dateien bleiben unberührt
+        assert_eq!(mode("notes.txt"), 0o644);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn windows_programs_are_rejected_with_a_clear_message() {
+        let dir = std::env::temp_dir().join(format!("lion-horizon-wrong-system-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("horizon-client.exe");
+        let mut bytes = b"MZ\x90\x00".to_vec();
+        bytes.extend_from_slice(GAME_MARKER);
+        std::fs::write(&program, bytes).unwrap();
+        let error = import_executable(&program, true).await.unwrap_err();
+        assert!(error.contains("Windows-Version"), "{error}");
         std::fs::remove_dir_all(&dir).ok();
     }
 
