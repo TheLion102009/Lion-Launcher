@@ -1,8 +1,4 @@
-/**
- * Lion Launcher – Internationalization (i18n)
- * Proper nouns (Minecraft, Forge, NeoForge, Fabric, Quilt, Mod, Modpack, Resource Pack, Shader Pack,
- * Java, Microsoft, Steve, Alex, Tauri, Lion Launcher) are intentionally NOT translated.
- */
+
 
 const SUPPORTED_LANGUAGES = [
     { code: 'en', name: 'English' },
