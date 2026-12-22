@@ -150,15 +150,15 @@ jobs:
           cache-on-failure: true
 
       - name: Tauri CLI cachen
-        id: tauri-cli-cache
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/cargo-tauri
-          key: tauri-cli-v2-linux-${{ hashFiles('**/Cargo.lock') }}
+          # Fester Schlüssel: Cargo.lock ändert sich durch set-version.sh bei jedem Build
+          key: tauri-cli-v2-linux
 
       - name: Tauri CLI installieren
-        if: steps.tauri-cli-cache.outputs.cache-hit != 'true'
-        run: cargo install tauri-cli --version "^2" --locked
+        shell: bash
+        run: bash .github/scripts/install-tauri-cli.sh
 
       - name: 🔨 Build deb + rpm + AppImage (ein Compile-Durchlauf)
         run: cargo tauri build --bundles deb,rpm,appimage
@@ -510,15 +510,15 @@ jobs:
           cache-on-failure: true
 
       - name: Tauri CLI cachen
-        id: tauri-cli-cache
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/cargo-tauri.exe
-          key: tauri-cli-v2-win-${{ hashFiles('**/Cargo.lock') }}
+          # Fester Schlüssel: Cargo.lock ändert sich durch set-version.sh bei jedem Build
+          key: tauri-cli-v2-win
 
       - name: Tauri CLI installieren
-        if: steps.tauri-cli-cache.outputs.cache-hit != 'true'
-        run: cargo install tauri-cli --version "^2" --locked
+        shell: bash
+        run: bash .github/scripts/install-tauri-cli.sh
 
       - name: 🔨 Windows-Build (NSIS .exe)
         env:
@@ -603,15 +603,15 @@ jobs:
           cache-on-failure: true
 
       - name: Tauri CLI cachen
-        id: tauri-cli-cache
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/cargo-tauri
-          key: tauri-cli-v2-macos-${{ hashFiles('**/Cargo.lock') }}
+          # Fester Schlüssel: Cargo.lock ändert sich durch set-version.sh bei jedem Build
+          key: tauri-cli-v2-macos
 
       - name: Tauri CLI installieren
-        if: steps.tauri-cli-cache.outputs.cache-hit != 'true'
-        run: cargo install tauri-cli --version "^2" --locked
+        shell: bash
+        run: bash .github/scripts/install-tauri-cli.sh
 
       - name: 🔨 Universal-Build (.dmg für Intel + Apple Silicon)
         env:
