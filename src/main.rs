@@ -58,6 +58,8 @@ fn main() {
             gui::discord::start();
             gui::background::start(app.handle().clone());
             gui::lioncraft::start();
+            // Sprachausgabe für Minecraft unter Linux vorbereiten (flite)
+            core::minecraft::prefetch_narrator();
             Ok(())
         })
         // Läuft beim Schließen noch ein Spiel, im Hintergrund weiterlaufen (Discord-Status)

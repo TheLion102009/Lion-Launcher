@@ -2,6 +2,7 @@
 
 mod forge;
 mod installer;
+mod flite;
 pub(crate) mod jvm_args;
 pub mod nbt;
 mod neoforge;
@@ -628,6 +629,11 @@ fn join_classpath_entries<T: AsRef<str>>(entries: impl IntoIterator<Item = T>) -
         .join(classpath_separator())
 }
 
+/// Sprachausgabe (flite) unter Linux schon beim Launcher-Start im Hintergrund vorbereiten.
+pub fn prefetch_narrator() {
+    flite::prefetch();
+}
+
 impl MinecraftLauncher {
     pub fn new() -> Result<Self> {
         Ok(Self {
@@ -1092,8 +1098,10 @@ impl MinecraftLauncher {
             }
             cmd.env("_JAVA_AWT_WM_NONREPARENTING", "1");
 
-            // libflite.so: Systemlib → Symlink; kein System-flite → Stub via GCC
-            Self::ensure_flite_stub(natives_dir);
+            // Sprachausgabe (Erzähler): flite vom System oder vom Launcher bereitgestellt
+            if let Some(dir) = flite::ensure().await {
+                cmd.env("LD_LIBRARY_PATH", flite::library_path_env(&dir));
+            }
         }
 
         // Extra-Args (Quick Play) — fehlte hier komplett!
@@ -1105,7 +1113,7 @@ impl MinecraftLauncher {
             }
         }
 
-        // options.txt: fullscreen=false + narrator=0 setzen
+        // options.txt: fullscreen=false setzen
         Self::patch_game_options(game_dir).await;
 
         tracing::info!("✅ Starting NeoForge...");
@@ -1403,7 +1411,7 @@ maxThreads = -1
                 .unwrap_or(0)
         );
 
-        // options.txt: fullscreen=false + narrator=0 setzen
+        // options.txt: fullscreen=false setzen
         Self::patch_game_options(game_dir).await;
 
         let memory_mb = profile.memory_mb.unwrap_or(4096);
@@ -1521,10 +1529,11 @@ maxThreads = -1
             // Das umgeht den GLX BadValue Bug bei NVIDIA Version-Mismatch
             cmd.env("LIBGL_KOPPER_DISABLE", "1");
 
-            // ── libflite.so (Minecraft Narrator / text2speech) ──────────────────
-            // Stellt sicher dass libflite.so im natives-Dir vorhanden ist:
-            // Systemlib → Symlink; kein System-flite → Stub-Kompilierung via GCC.
-            Self::ensure_flite_stub(natives_dir);
+            // ── Sprachausgabe (Minecraft-Erzähler / text2speech) ────────────────
+            // flite vom System oder vom Launcher bereitgestellt (siehe flite.rs)
+            if let Some(dir) = flite::ensure().await {
+                cmd.env("LD_LIBRARY_PATH", flite::library_path_env(&dir));
+            }
             // ─────────────────────────────────────────────────────────────────────
         }
         // ────────────────────────────────────────────────────────────────────────
@@ -1535,8 +1544,7 @@ maxThreads = -1
         // ignoriert java.library.path und liest stattdessen org.lwjgl.librarypath
         cmd.arg(format!("-Djava.library.path={}", natives_dir.display()));
         cmd.arg(format!("-Dorg.lwjgl.librarypath={}", natives_dir.display()));
-        // JNA-Bibliothekspfad: nötig damit text2speech/libflite.so gefunden wird.
-        // Der Symlink (oder die direkte lib) liegt im natives-Verzeichnis.
+        // JNA-Bibliothekspfad (Native-Bibliotheken von Mods); flite kommt über LD_LIBRARY_PATH
         #[cfg(target_os = "linux")]
         cmd.arg(format!("-Djna.library.path={}", natives_dir.display()));
         // Forge EarlyDisplay auf Linux deaktivieren: vermeidet GLFW BadValue-Fehler
@@ -1959,9 +1967,11 @@ maxThreads = -1
             }
             cmd.env("_JAVA_AWT_WM_NONREPARENTING", "1");
 
-            // ── libflite.so für Minecraft Narrator ──────────────────────────────
-            // Systemlib → Symlink; kein System-flite → Stub-Kompilierung via GCC.
-            Self::ensure_flite_stub(natives_dir);
+            // ── Sprachausgabe (Minecraft-Erzähler) ──────────────────────────────
+            // flite vom System oder vom Launcher bereitgestellt (siehe flite.rs)
+            if let Some(dir) = flite::ensure().await {
+                cmd.env("LD_LIBRARY_PATH", flite::library_path_env(&dir));
+            }
             // ────────────────────────────────────────────────────────────────────
         }
         // ────────────────────────────────────────────────────────────────────────
@@ -1974,7 +1984,7 @@ maxThreads = -1
         // Ohne diese Property findet LWJGL auf Windows keine lwjgl.dll (auch wenn java.library.path gesetzt ist).
         // Forge setzt beide Properties – Fabric/Quilt/Vanilla muss das ebenfalls tun.
         cmd.arg(format!("-Dorg.lwjgl.librarypath={}", natives_dir.display()));
-        // JNA-Bibliothekspfad: damit text2speech/libflite.so im natives-Dir gefunden wird.
+        // JNA-Bibliothekspfad (Native-Bibliotheken von Mods); flite kommt über LD_LIBRARY_PATH
         #[cfg(target_os = "linux")]
         cmd.arg(format!("-Djna.library.path={}", natives_dir.display()));
         cmd.arg("-Dminecraft.launcher.brand=lion-launcher");
@@ -2032,7 +2042,7 @@ maxThreads = -1
             cmd.arg(arg);
         }
 
-        // options.txt: fullscreen=false + narrator=0 setzen
+        // options.txt: fullscreen=false setzen
         Self::patch_game_options(game_dir).await;
 
         cmd.current_dir(game_dir);
@@ -2086,123 +2096,12 @@ maxThreads = -1
         Ok(())
     }
 
-    /// Stellt sicher dass libflite.so im natives-Verzeichnis vorhanden ist.
-    ///
-    /// Strategie (Priorität):
-    /// 1. Schon vorhanden → nichts tun
-    /// 2. Systemweite libflite.so (oder libflite.so.X) gefunden → Symlink erstellen
-    /// 3. GCC verfügbar → minimalen Stub kompilieren (No-Op-Exports)
-    ///    → JNA findet die Lib, `narrator:0` in options.txt sorgt dafür
-    ///    dass die Speak-Funktionen nie aufgerufen werden.
-    ///
-    /// Nur für Linux relevant.
-    #[cfg(target_os = "linux")]
-    fn ensure_flite_stub(natives_dir: &Path) {
-        let so_path = natives_dir.join("libflite.so");
-        if so_path.exists() {
-            return; // Schon vorhanden (echte Lib oder vorheriger Stub)
-        }
-
-        // ── 1. System-Suche ──────────────────────────────────────────────────
-        let search_dirs = [
-            "/usr/lib",
-            "/usr/lib/x86_64-linux-gnu",
-            "/usr/lib64",
-            "/usr/local/lib",
-            "/lib",
-            "/lib/x86_64-linux-gnu",
-        ];
-        for dir in &search_dirs {
-            let dir_path = std::path::Path::new(dir);
-            // Direkte unversionierte lib
-            let direct = dir_path.join("libflite.so");
-            if direct.exists() {
-                if std::os::unix::fs::symlink(&direct, &so_path).is_ok() {
-                    tracing::info!("libflite.so: Symlink auf {} erstellt", direct.display());
-                }
-                return;
-            }
-            // Versionierte Variante (libflite.so.1, libflite.so.2 …)
-            if let Ok(entries) = std::fs::read_dir(dir_path) {
-                for entry in entries.flatten() {
-                    let fname = entry.file_name().to_string_lossy().to_string();
-                    if fname.starts_with("libflite.so.") {
-                        if std::os::unix::fs::symlink(entry.path(), &so_path).is_ok() {
-                            tracing::info!(
-                                "libflite.so: Symlink auf {} erstellt",
-                                entry.path().display()
-                            );
-                        }
-                        return;
-                    }
-                }
-            }
-        }
-
-        // ── 2. Stub-Kompilierung via GCC ──────────────────────────────────────
-        // Alle Symbole die com.mojang.text2speech.NarratorLinux$FliteLibrary
-        // per JNA auflöst.  Mit narrator:0 werden Speak-Funktionen nie aufgerufen;
-        // flite_init() muss aber 0 (Erfolg) zurückliefern damit kein
-        // InitializeException geworfen wird.
-        let c_source = r#"
-/* Lion-Launcher: libflite.so stub – generiert zur Laufzeit.
- * Exportiert alle Symbole die NarratorLinux$FliteLibrary über JNA lädt.
- * flite_init() gibt 0 zurück = Erfolg; alle TTS-Funktionen sind No-Ops.
- * options.txt narrator:0 stellt sicher dass Speak nie aufgerufen wird.
- */
-int   flite_init(void)                                   { return 0; }
-void* flite_synth_text(const char* t, void* v, void* w) { return (void*)0; }
-void* utt_wave(void* u)                                  { return (void*)0; }
-void  play_wave(void* w)                                 {}
-void  cst_wave_rescale(void* w, int n)                   {}
-void  delete_utterance(void* u)                          {}
-void* flite_cmu_us_kal16(const char* d)                  { return (void*)0; }
-void* register_cmu_us_kal16(const char* d)               { return (void*)0; }
-int   flite_add_lang(const char* l, void* a, void* b)    { return 0; }
-void* flite_voice_load(const char* p)                    { return (void*)0; }
-"#;
-
-        let src_path = std::env::temp_dir().join("lion_flite_stub.c");
-        if std::fs::write(&src_path, c_source).is_err() {
-            tracing::warn!("libflite.so-Stub: Quell-Datei konnte nicht geschrieben werden");
-            return;
-        }
-
-        let result = std::process::Command::new("gcc")
-            .args(["-shared", "-fPIC", "-O0", "-o"])
-            .arg(&so_path)
-            .arg(&src_path)
-            .output();
-
-        let _ = std::fs::remove_file(&src_path); // Temp-Datei immer entfernen
-
-        match result {
-            Ok(out) if out.status.success() => {
-                tracing::info!(
-                    "libflite.so-Stub kompiliert → Narrator-Fehler unterdrückt (Narrator ist via options.txt deaktiviert)"
-                );
-            }
-            Ok(out) => {
-                tracing::warn!(
-                    "libflite.so-Stub: gcc fehlgeschlagen: {}",
-                    String::from_utf8_lossy(&out.stderr)
-                );
-            }
-            Err(e) => {
-                tracing::warn!(
-                    "libflite.so-Stub: gcc nicht verfügbar ({}). \
-                     Installiere 'flite' um Narrator-Meldungen zu vermeiden.",
-                    e
-                );
-            }
-        }
-    }
-
     /// Setzt wichtige Minecraft-Optionen in options.txt auf sichere Werte.
     ///
     /// Wird VOR dem Spielstart aufgerufen:
     /// - `fullscreen:false`  → verhindert Absturz-Loop (GLFW ohne GL-Context)
-    /// - `narrator:0`        → deaktiviert Text-to-Speech; libflite.so wird nicht gesucht
+    ///
+    /// Den Erzähler stellt der Spieler selbst ein – unter Linux sorgt flite.rs für die Stimme.
     ///
     /// Existiert die Datei noch nicht, wird sie mit den sicheren Defaults angelegt.
     async fn patch_game_options(game_dir: &Path) {
@@ -2215,7 +2114,7 @@ void* flite_voice_load(const char* p)                    { return (void*)0; }
         let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
 
         // (Schlüssel, gewünschter Wert) – Format in options.txt: "key:value"
-        let patches: &[(&str, &str)] = &[("fullscreen", "false"), ("narrator", "0")];
+        let patches: &[(&str, &str)] = &[("fullscreen", "false")];
 
         for (key, value) in patches {
             let prefix = format!("{}:", key);
@@ -2236,7 +2135,7 @@ void* flite_voice_load(const char* p)                    { return (void*)0; }
         if let Err(e) = tokio::fs::write(&options_file, patched).await {
             tracing::warn!("Konnte options.txt nicht patchen: {}", e);
         } else {
-            tracing::info!("options.txt gepatcht (fullscreen=false, narrator=0)");
+            tracing::info!("options.txt gepatcht (fullscreen=false)");
         }
     }
 

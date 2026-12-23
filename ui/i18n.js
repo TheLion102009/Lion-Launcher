@@ -30,6 +30,8 @@ const TRANSLATIONS = {
         toast_lioncraft_added: "LionCraft server added to {count} profile(s)",
         toast_lioncraft_removed: "LionCraft server removed from {count} profile(s)",
         nav_utils: "MC Utilities",
+        log_harmless_badge: "HARMLESS",
+        log_hint_narrator: "Harmless: the narrator (screen reader) can’t find its speech library on Linux. Minecraft runs normally – installing the “flite” package makes the message go away.",
 
         // Profiles page
         loading_profiles: 'Loading profiles...',
@@ -161,6 +163,8 @@ const TRANSLATIONS = {
         toast_lioncraft_added: "LionCraft-Server in {count} Profil(en) eingetragen",
         toast_lioncraft_removed: "LionCraft-Server aus {count} Profil(en) entfernt",
         nav_utils: "MC Utilities",
+        log_harmless_badge: "HARMLOS",
+        log_hint_narrator: "Harmlos: Die Sprachausgabe (Erzähler) findet unter Linux ihre Bibliothek nicht. Minecraft läuft ganz normal – mit dem Paket „flite“ verschwindet die Meldung.",
 
         loading_profiles: 'Profile werden geladen...',
         btn_new_profile: '+ Neues Profil',
@@ -284,6 +288,8 @@ const TRANSLATIONS = {
         toast_lioncraft_added: "已在 {count} 个配置中添加 LionCraft 服务器",
         toast_lioncraft_removed: "已从 {count} 个配置中移除 LionCraft 服务器",
         nav_utils: "MC 工具箱",
+        log_harmless_badge: "无害",
+        log_hint_narrator: "无害：Linux 上的旁白（屏幕阅读器）找不到语音库。Minecraft 可正常运行——安装 “flite” 软件包后该消息即会消失。",
 
         loading_profiles: '正在加载档案...',
         btn_new_profile: '+ 新建档案',
@@ -407,6 +413,8 @@ const TRANSLATIONS = {
         toast_lioncraft_added: "{count} 個のプロファイルに LionCraft サーバーを追加しました",
         toast_lioncraft_removed: "{count} 個のプロファイルから LionCraft サーバーを削除しました",
         nav_utils: "MC ユーティリティ",
+        log_harmless_badge: "無害",
+        log_hint_narrator: "無害：Linux でナレーター（読み上げ機能）が音声ライブラリを見つけられません。Minecraft は通常どおり動作します。「flite」パッケージを入れるとメッセージは消えます。",
 
         loading_profiles: 'プロフィールを読み込み中...',
         btn_new_profile: '+ 新しいプロフィール',
@@ -530,6 +538,8 @@ const TRANSLATIONS = {
         toast_lioncraft_added: "Сервер LionCraft добавлен в профилей: {count}",
         toast_lioncraft_removed: "Сервер LionCraft удалён из профилей: {count}",
         nav_utils: "MC Утилиты",
+        log_harmless_badge: "БЕЗВРЕДНО",
+        log_hint_narrator: "Безвредно: экранному диктору в Linux не хватает речевой библиотеки. Minecraft работает как обычно — после установки пакета «flite» сообщение исчезнет.",
 
         loading_profiles: 'Загрузка профилей...',
         btn_new_profile: '+ Новый профиль',
@@ -653,6 +663,8 @@ const TRANSLATIONS = {
         toast_lioncraft_added: "Serveur LionCraft ajouté à {count} profil(s)",
         toast_lioncraft_removed: "Serveur LionCraft retiré de {count} profil(s)",
         nav_utils: "Outils MC",
+        log_harmless_badge: "SANS RISQUE",
+        log_hint_narrator: "Sans risque : le narrateur (lecteur d’écran) ne trouve pas sa bibliothèque vocale sous Linux. Minecraft fonctionne normalement – installer le paquet « flite » fait disparaître le message.",
 
         loading_profiles: 'Chargement des profils...',
         btn_new_profile: '+ Nouveau profil',
@@ -776,6 +788,8 @@ const TRANSLATIONS = {
         toast_lioncraft_added: "Servidor LionCraft añadido a {count} perfil(es)",
         toast_lioncraft_removed: "Servidor LionCraft eliminado de {count} perfil(es)",
         nav_utils: "Utilidades MC",
+        log_harmless_badge: "INOFENSIVO",
+        log_hint_narrator: "Inofensivo: el narrador (lector de pantalla) no encuentra su biblioteca de voz en Linux. Minecraft funciona con normalidad; al instalar el paquete «flite» el mensaje desaparece.",
 
         loading_profiles: 'Cargando perfiles...',
         btn_new_profile: '+ Nuevo perfil',
@@ -899,6 +913,8 @@ const TRANSLATIONS = {
         toast_lioncraft_added: "Servidor LionCraft adicionado a {count} perfil(is)",
         toast_lioncraft_removed: "Servidor LionCraft removido de {count} perfil(is)",
         nav_utils: "Utilitários MC",
+        log_harmless_badge: "INOFENSIVO",
+        log_hint_narrator: "Inofensivo: o narrador (leitor de tela) não encontra sua biblioteca de voz no Linux. O Minecraft funciona normalmente – instalar o pacote “flite” faz a mensagem sumir.",
 
         loading_profiles: 'Carregando perfis...',
         btn_new_profile: '+ Novo perfil',
@@ -1022,6 +1038,8 @@ const TRANSLATIONS = {
         toast_lioncraft_added: "{count}개 프로필에 LionCraft 서버를 추가했습니다",
         toast_lioncraft_removed: "{count}개 프로필에서 LionCraft 서버를 삭제했습니다",
         nav_utils: "MC 유틸리티",
+        log_harmless_badge: "무해",
+        log_hint_narrator: "무해함: Linux에서 내레이터(화면 낭독기)가 음성 라이브러리를 찾지 못했습니다. Minecraft는 정상적으로 실행되며, “flite” 패키지를 설치하면 메시지가 사라집니다.",
 
         loading_profiles: '프로필 불러오는 중...',
         btn_new_profile: '+ 새 프로필',
@@ -1145,6 +1163,8 @@ const TRANSLATIONS = {
         toast_lioncraft_added: "Dodano serwer LionCraft do profili: {count}",
         toast_lioncraft_removed: "Usunięto serwer LionCraft z profili: {count}",
         nav_utils: "Narzędzia MC",
+        log_harmless_badge: "NIEGROŹNE",
+        log_hint_narrator: "Niegroźne: narrator (czytnik ekranu) nie znajduje w Linuksie biblioteki mowy. Minecraft działa normalnie – po zainstalowaniu pakietu „flite” komunikat zniknie.",
 
         loading_profiles: 'Ładowanie profili...',
         btn_new_profile: '+ Nowy profil',

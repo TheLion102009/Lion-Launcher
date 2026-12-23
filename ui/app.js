@@ -3726,6 +3726,30 @@ async function copyLogsToClipboard() {
 // Variable zum Speichern der Roh-Logs für Statistiken
 let currentRawLogs = '';
 
+// Bekannte, harmlose Meldungen – Minecraft läuft dabei ganz normal weiter
+const HARMLESS_LOG_PATTERNS = [
+    // Unter Linux fehlt meist die Sprachausgabe-Bibliothek (flite) für den Erzähler
+    { match: /Error while loading the narrator|flite_cmu_us_kal16|com\.mojang\.text2speech/, hint: 'log_hint_narrator' }
+];
+
+const LOG_ENTRY_START = /^\[\d{2}:\d{2}:\d{2}]/;
+
+/** Ordnet jeder Zeile die harmlose Meldung zu, zu der sie gehört (samt ihres Stacktraces). */
+function classifyHarmlessLogLines(lines) {
+    let active = null;
+    return lines.map(line => {
+        const known = HARMLESS_LOG_PATTERNS.find(pattern => pattern.match.test(line)) || null;
+        // Eine neue Log-Zeile beendet den Stacktrace der vorigen Meldung
+        if (LOG_ENTRY_START.test(line)) active = known;
+        else if (known) active = known;
+        return active;
+    });
+}
+
+function isErrorLogLine(line) {
+    return line.includes('[ERROR]') || line.includes('/ERROR]') || line.includes('Exception') || line.includes('FATAL');
+}
+
 /**
  * Rendert einen Log-String als formatierte HTML-Zeilen in ein Container-Element.
  * Wird von loadLogs() und refreshLiveLog() verwendet.
@@ -3739,7 +3763,9 @@ function renderLogContent(targetElement, logs) {
         return;
     }
 
-    const formattedLogs = logs.split('\n').map((line, index) => {
+    const lines = logs.split('\n');
+    const harmless = classifyHarmlessLogLines(lines);
+    const formattedLogs = lines.map((line, index) => {
         if (!line.trim()) return '';
         const timeMatch = line.match(/^\[(\d{2}:\d{2}:\d{2})]/);
         let timeStamp = '';
@@ -3750,7 +3776,14 @@ function renderLogContent(targetElement, logs) {
         }
         let levelColor = '#b0b0b0';
         let levelBadge = '';
-        if (line.includes('[ERROR]') || line.includes('/ERROR]') || line.includes('Exception') || line.includes('FATAL')) {
+        let hint = '';
+        if (harmless[index]) {
+            // Erste Zeile der Meldung erklärt sie, der Stacktrace bleibt unauffällig grau
+            levelColor = '#8a8a8a';
+            const first = index === 0 || harmless[index - 1] !== harmless[index];
+            levelBadge = `<span style="background:#455a64;color:white;padding:1px 5px;border-radius:3px;font-size:9px;margin-right:6px;" title="${escapeAttr(t(harmless[index].hint))}">${escapeHtml(t('log_harmless_badge'))}</span>`;
+            if (first) hint = `<div style="color:#90a4ae;font-size:11px;font-style:italic;margin-top:2px;">${escapeHtml(t(harmless[index].hint))}</div>`;
+        } else if (isErrorLogLine(line)) {
             levelColor = '#f44336';
             levelBadge = '<span style="background:#f44336;color:white;padding:1px 5px;border-radius:3px;font-size:9px;margin-right:6px;">ERROR</span>';
         } else if (line.includes('[WARN]') || line.includes('/WARN]') || line.includes('Warning')) {
@@ -3775,7 +3808,7 @@ function renderLogContent(targetElement, logs) {
                     onmouseover="this.style.background='rgba(255,255,255,0.05)'"
                     onmouseout="this.style.background='transparent'">
             ${timeDisplay}${levelBadge}
-            <span style="color:${levelColor};flex:1;word-break:break-word;">${escapeHtml(restOfLine)}</span>
+            <span style="color:${levelColor};flex:1;word-break:break-word;">${escapeHtml(restOfLine)}${hint}</span>
         </div>`;
     }).filter(l => l).join('');
 
@@ -3787,7 +3820,8 @@ function renderLogContent(targetElement, logs) {
 function updateLogStats(logs) {
     const lines = logs.split('\n').filter(l => l.trim());
     const lineCount = lines.length;
-    const errorCount = lines.filter(l => l.includes('[ERROR]') || l.includes('/ERROR]') || l.includes('Exception') || l.includes('FATAL')).length;
+    const harmless = classifyHarmlessLogLines(lines);
+    const errorCount = lines.filter((l, i) => !harmless[i] && isErrorLogLine(l)).length;
     const warnCount = lines.filter(l => l.includes('[WARN]') || l.includes('/WARN]')).length;
 
     const lineCountEl = document.getElementById('log-line-count');
