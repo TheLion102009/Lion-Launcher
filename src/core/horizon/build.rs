@@ -59,6 +59,52 @@ fn game_version(id: &str) -> String {
         .unwrap_or_else(|| super::MINECRAFT_VERSION.to_string())
 }
 
+/// Mojangs Version-JSON, auf die ein Build festgelegt ist (`minecraft.manifest_sha1` in seiner
+/// `research-lock.json`) – plus weitere Fassungen, die er ausdrücklich akzeptiert.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PinnedManifest {
+    pub version: String,
+    pub sha1: String,
+    accepted: Vec<String>,
+}
+
+impl PinnedManifest {
+    fn from_lock(lock: &serde_json::Value) -> Option<Self> {
+        let minecraft = &lock["minecraft"];
+        let is_sha1 = |s: &str| s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit());
+        let sha1 = minecraft["manifest_sha1"].as_str().filter(|s| is_sha1(s))?.to_ascii_lowercase();
+        let version = minecraft["version"].as_str()?.to_string();
+        // Wird als Ordner- und URL-Teil benutzt
+        if version.is_empty() || !version.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) {
+            return None;
+        }
+        let accepted = minecraft["accepted_manifest_sha1"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        Some(Self { version, sha1, accepted })
+    }
+
+    /// Nimmt `horizon-prepare` eine Version-JSON mit dieser SHA-1?
+    pub fn accepts(&self, sha1: &str) -> bool {
+        let sha1 = sha1.to_ascii_lowercase();
+        self.sha1 == sha1 || self.accepted.contains(&sha1)
+    }
+
+    /// Mojang hält jede veröffentlichte Fassung unter ihrer Prüfsumme bereit.
+    pub fn url(&self) -> String {
+        format!("https://piston-meta.mojang.com/v1/packages/{}/{}.json", self.sha1, self.version)
+    }
+}
+
+pub fn pinned_manifest(id: &str) -> Option<PinnedManifest> {
+    let text = std::fs::read_to_string(build_dir(id).join("research-lock.json")).ok()?;
+    PinnedManifest::from_lock(&serde_json::from_str(&text).ok()?)
+}
+
 /// Vorbereitete Ressourcen eines Builds – dort, wo auch der Horizon-Launcher sie erwartet.
 pub fn resources_dir(id: &str) -> PathBuf {
     // Eine importierte Spielversion spielt mit den Spieldateien ihrer Grundlage
@@ -1691,6 +1737,31 @@ aa9bf9383ae4e926d5f9c2ca8be997e843a6cf590fc3c8c04162a26718adeabd  horizon-source
         assert!(!dest.join("crates").join("horizon-client").exists());
         assert!(!dest.join("horizon_official.pdb").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reads_the_pinned_version_json_of_a_build() {
+        // Werte aus research-lock.json des Nightlys vom 2026-12-28
+        let lock = serde_json::json!({"minecraft": {
+            "version": "26.4.1",
+            "manifest_sha1": "2e78ccd27d8b41f8450ba452a9d47689ee544578",
+            "accepted_manifest_sha1": ["1111111111111111111111111111111111111111"],
+            "client_sha1": "c51ee711a01fe08367403248f57ab6be85b372ac"
+        }});
+        let pin = PinnedManifest::from_lock(&lock).unwrap();
+        assert_eq!(pin.version, "26.4.1");
+        assert_eq!(
+            pin.url(),
+            "https://piston-meta.mojang.com/v1/packages/2e78ccd27d8b41f8450ba452a9d47689ee544578/26.4.1.json"
+        );
+        assert!(pin.accepts("2E78CCD27D8B41F8450BA452A9D47689EE544578"));
+        assert!(pin.accepts("1111111111111111111111111111111111111111"));
+        // Die von Mojang neu veröffentlichte Fassung kennt der Build nicht
+        assert!(!pin.accepts("9e644161ef390571bf01f72f722d6a428aedbbfd"));
+        // Ohne (gültige) Festlegung keine Sonderbehandlung
+        assert_eq!(PinnedManifest::from_lock(&serde_json::json!({})), None);
+        assert_eq!(PinnedManifest::from_lock(&serde_json::json!({"minecraft": {"version": "../x", "manifest_sha1": "2e78ccd27d8b41f8450ba452a9d47689ee544578"}})), None);
+        assert_eq!(PinnedManifest::from_lock(&serde_json::json!({"minecraft": {"version": "26.4.1", "manifest_sha1": "zz"}})), None);
     }
 
     #[test]

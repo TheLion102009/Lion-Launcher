@@ -192,6 +192,8 @@ async fn prepare_build(check_owner: bool, pinned: Option<&str>) -> Result<Ready,
         .await
         .map_err(|e| format!("Minecraft {minecraft} konnte nicht geladen werden: {e}"))?;
 
+    let version_json = pinned_version_json(&build_id, &files.version_json, &launcher).await?;
+
     // Das Server-JAR braucht nur die erste Vorbereitung; kein Launcher hat es sonst
     let server_jar = build::horizon_dir()
         .join("server-jars")
@@ -231,7 +233,7 @@ async fn prepare_build(check_owner: bool, pinned: Option<&str>) -> Result<Ready,
         }
     };
     push("--server-jar", Some(&server_jar));
-    push("--version-json", Some(&files.version_json));
+    push("--version-json", Some(&version_json));
     push("--client-jar", Some(&files.client_jar));
     push("--libraries-dir", Some(&files.libraries_dir));
     push("--assets-dir", Some(&files.assets_dir));
@@ -254,6 +256,46 @@ async fn prepare_build(check_owner: bool, pinned: Option<&str>) -> Result<Ready,
         resources,
         client,
     })
+}
+
+/// Version-JSON für `horizon-prepare`. Ein Build ist per Prüfsumme auf Mojangs Datei festgelegt;
+/// veröffentlicht Mojang sie neu (wie 26.4.1 am 28.12.2026 mit neuem Asset-Index und neuer
+/// shaderc-Bibliothek), passt die des Launchers nicht mehr und die Vorbereitung bricht ab. Dann
+/// wird die festgelegte Fassung samt ihren Bibliotheken bereitgestellt – die Datei der
+/// Vanilla-Profile bleibt die aktuelle von Mojang.
+async fn pinned_version_json(
+    build_id: &str,
+    launcher_json: &Path,
+    launcher: &crate::core::minecraft::MinecraftLauncher,
+) -> Result<PathBuf, String> {
+    let Some(pin) = build::pinned_manifest(build_id) else {
+        return Ok(launcher_json.to_path_buf());
+    };
+    let sha1_of = |path: &Path| -> Option<String> {
+        std::fs::read(path).ok().map(|bytes| crate::gui::content_share::sha1_hex(&bytes))
+    };
+    if sha1_of(launcher_json).is_some_and(|sha1| pin.accepts(&sha1)) {
+        return Ok(launcher_json.to_path_buf());
+    }
+    let pinned = build::horizon_dir()
+        .join("minecraft")
+        .join(&pin.version)
+        .join(format!("{}.json", pin.sha1));
+    if sha1_of(&pinned).as_deref() != Some(pin.sha1.as_str()) {
+        send_launch_progress(
+            format!("Lade die Minecraft-{}-Fassung, auf die Horizon festgelegt ist...", pin.version),
+            20,
+        );
+        launcher
+            .download_verified(&pin.url(), &pinned, &pin.sha1)
+            .await
+            .map_err(|e| format!("Mojangs Minecraft-{}-Datei für Horizon konnte nicht geladen werden: {e}", pin.version))?;
+    }
+    launcher
+        .ensure_libraries_of(&pinned)
+        .await
+        .map_err(|e| format!("Bibliotheken für Horizon konnten nicht geladen werden: {e}"))?;
+    Ok(pinned)
 }
 
 /// Führt `horizon-prepare` aus und meldet `--progress json` an die Oberfläche.

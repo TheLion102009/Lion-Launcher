@@ -2835,6 +2835,21 @@ maxThreads = -1
         Ok(reqwest::get(&entry.url).await?.json().await?)
     }
 
+    /// Lädt die Bibliotheken einer bestimmten Version-JSON nach (z. B. der Fassung, auf die ein
+    /// Horizon-Build festgelegt ist). Gibt den Bibliotheken-Ordner zurück.
+    pub async fn ensure_libraries_of(&self, version_json: &Path) -> Result<PathBuf> {
+        let raw = tokio::fs::read_to_string(version_json).await?;
+        let info: VersionInfo = serde_json::from_str(&raw)?;
+        let libraries_dir = defaults::libraries_dir();
+        tokio::fs::create_dir_all(&libraries_dir).await?;
+        // Natives werden hier nicht gebraucht, nur die JARs
+        let scratch = defaults::launcher_dir().join("tmp").join("natives-scratch-pinned");
+        tokio::fs::create_dir_all(&scratch).await?;
+        let result = self.download_libraries(&info, &libraries_dir, &scratch).await;
+        tokio::fs::remove_dir_all(&scratch).await.ok();
+        result.map(|_| libraries_dir)
+    }
+
     async fn download_libraries(
         &self,
         info: &VersionInfo,
