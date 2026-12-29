@@ -3,6 +3,7 @@
 mod forge;
 mod installer;
 mod flite;
+mod java_platform;
 pub(crate) mod jvm_args;
 pub mod nbt;
 mod neoforge;
@@ -12,6 +13,8 @@ use crate::config::defaults;
 use crate::core::download::DownloadManager;
 use crate::types::profile::Profile;
 use anyhow::{bail, Result};
+use java_platform::JavaArch;
+pub use java_platform::path_java_usable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use crate::utils::process::HideConsoleWindow;
@@ -348,7 +351,7 @@ pub fn take_launch_warnings() -> Vec<String> {
 pub async fn ensure_java_runtime(required_major: u32, max_major: Option<u32>) -> Result<String, String> {
     let launcher = MinecraftLauncher::new().map_err(|e| e.to_string())?;
     launcher
-        .ensure_java_installed(required_major, max_major)
+        .ensure_java_installed(required_major, max_major, JavaArch::Native)
         .await
         .map_err(|e| e.to_string())
 }
@@ -401,6 +404,22 @@ struct VersionInfo {
     downloads: GameDownloads,
     assetIndex: AssetIndexInfo,
     javaVersion: Option<JavaVersionInfo>,
+}
+
+impl VersionInfo {
+    fn library_names(&self) -> impl Iterator<Item = &str> {
+        self.libraries.iter().map(|lib| lib.name.as_str())
+    }
+
+    /// Java-Architektur, zu der die nativen Bibliotheken dieser Version passen.
+    fn java_arch(&self) -> JavaArch {
+        java_platform::java_arch_for(self.library_names())
+    }
+
+    /// Zusätzliche JVM-Argumente, die diese Version auf diesem System braucht.
+    fn platform_jvm_args(&self) -> Vec<String> {
+        java_platform::jvm_args_for(std::env::consts::OS, self.library_names())
+    }
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -949,7 +968,9 @@ impl MinecraftLauncher {
                     .map(|j| j.majorVersion)
                     .unwrap_or(8);
                 let max_java: Option<u32> = if required_java <= 8 { Some(8) } else { None };
-                let java_path = self.ensure_java_installed(required_java, max_java).await?;
+                let java_path = self
+                    .ensure_java_installed(required_java, max_java, version_info.java_arch())
+                    .await?;
 
                 let forge_installer = forge::ForgeInstaller::new(self.download_manager.clone());
                 let _ = forge_installer
@@ -970,7 +991,9 @@ impl MinecraftLauncher {
                     .map(|j| j.majorVersion)
                     .unwrap_or(21)
                     .max(21);
-                let java_path = self.ensure_java_installed(required_java, None).await?;
+                let java_path = self
+                    .ensure_java_installed(required_java, None, version_info.java_arch())
+                    .await?;
                 let loader_version = if profile.loader.version.is_empty() {
                     "latest"
                 } else {
@@ -1051,7 +1074,9 @@ impl MinecraftLauncher {
             .unwrap_or(21)
             .max(21);
         tracing::info!("Required Java version: {}", required_java);
-        let java_path = self.ensure_java_installed(required_java, None).await?;
+        let java_path = self
+            .ensure_java_installed(required_java, None, version_info.java_arch())
+            .await?;
 
         // Installiere NeoForge (mit Vanilla-Libraries)
         let installation = neoforge::install_neoforge(
@@ -1068,7 +1093,8 @@ impl MinecraftLauncher {
         let memory_mb = profile.memory_mb.unwrap_or(4096);
         let token = access_token.unwrap_or("0");
 
-        let jvm_flags = client_jvm_flags(profile, &java_path, required_java, memory_mb).await;
+        let mut jvm_flags = client_jvm_flags(profile, &java_path, required_java, memory_mb).await;
+        jvm_flags.extend(version_info.platform_jvm_args());
         let mut cmd = neoforge::build_launch_command(
             &installation,
             &java_path,
@@ -1242,7 +1268,9 @@ impl MinecraftLauncher {
             required_java,
             max_java
         );
-        let java_path = self.ensure_java_installed(required_java, max_java).await?;
+        let java_path = self
+            .ensure_java_installed(required_java, max_java, version_info.java_arch())
+            .await?;
 
         // fml.toml schreiben: EarlyDisplay deaktivieren.
         // earlyWindowControl=true + NVIDIA/GLX → "BadValue" bei allen GL-Profilen (3.2–4.6).
@@ -1369,7 +1397,12 @@ maxThreads = -1
                 }
                 // Altes Format (classifiers)
                 if let Some(classifiers) = &dl.classifiers {
-                    let key = format!("natives-{}", os);
+                    // Der Schlüssel steht in `natives` (macOS: "natives-osx" oder "natives-macos")
+                    let key = lib
+                        .natives
+                        .as_ref()
+                        .and_then(|natives| natives.get(&os).cloned())
+                        .unwrap_or_else(|| format!("natives-{}", os));
                     if let Some(nat) = classifiers.get(&key) {
                         let native_path = libraries_dir.join(&nat.path);
                         if native_path.exists() {
@@ -1415,7 +1448,8 @@ maxThreads = -1
         Self::patch_game_options(game_dir).await;
 
         let memory_mb = profile.memory_mb.unwrap_or(4096);
-        let jvm_flags = client_jvm_flags(profile, &java_path, required_java, memory_mb).await;
+        let mut jvm_flags = client_jvm_flags(profile, &java_path, required_java, memory_mb).await;
+        jvm_flags.extend(version_info.platform_jvm_args());
         let token = access_token.unwrap_or("0");
         let user_type = if access_token.is_some() && token != "0" {
             "msa"
@@ -1597,8 +1631,9 @@ maxThreads = -1
             cmd.arg("--add-opens=java.base/sun.security.pkcs=ALL-UNNAMED");
         }
 
-        // JVM-Args aus version.json (ohne -p / --module-path - das bauen wir selbst)
-        // WICHTIG: -p ist ein Positional-Arg, der nächste Wert ist der Module-Path → beide entfernen!
+        // JVM-Args aus version.json. ForgeBootstrap (1.20.2+) baut den Modulpfad selbst, dort fällt
+        // -p samt Wert weg. BootstrapLauncher (1.17-1.20.1) braucht ihn: Ohne das Modul
+        // cpw.mods.securejarhandler bricht er sofort mit InaccessibleObjectException ab.
         // NUR für moderne Forge-Versionen die Module-Args haben.
         if !is_launchwrapper {
             let mut skip_next_jvm = false;
@@ -1607,11 +1642,11 @@ maxThreads = -1
                     skip_next_jvm = false;
                     continue;
                 }
-                if arg == "-p" || arg == "--module-path" {
+                if install_result.is_bootstrap && (arg == "-p" || arg == "--module-path") {
                     skip_next_jvm = true;
                     continue;
                 }
-                if arg.starts_with("--module-path=") {
+                if install_result.is_bootstrap && arg.starts_with("--module-path=") {
                     continue;
                 }
                 cmd.arg(arg);
@@ -1923,7 +1958,9 @@ maxThreads = -1
             .map(|j| j.majorVersion)
             .unwrap_or(8);
         tracing::info!("Required Java version: {}", required_java);
-        let java_path = self.ensure_java_installed(required_java, None).await?;
+        let java_path = self
+            .ensure_java_installed(required_java, None, version_info.java_arch())
+            .await?;
 
         // Auf Windows javaw.exe nutzen (kein Konsolenfenster).
         // Robuste Variante: nur den Dateinamen ersetzen, nicht per String-Replace
@@ -1941,7 +1978,8 @@ maxThreads = -1
 
         let memory_mb = profile.memory_mb.unwrap_or(4096);
         // Trockenlauf mit java (nicht javaw), damit stderr lesbar ist
-        let jvm_flags = client_jvm_flags(profile, &java_path, required_java, memory_mb).await;
+        let mut jvm_flags = client_jvm_flags(profile, &java_path, required_java, memory_mb).await;
+        jvm_flags.extend(version_info.platform_jvm_args());
         let loader = &profile.loader.loader;
 
         // logs/ Verzeichnis sicherstellen für eigenen Log-Datei
@@ -3019,9 +3057,10 @@ maxThreads = -1
                 continue;
             }
 
-            // Extrahiere nur .so / .dll / .dylib
-            let native_ext =
-                name.ends_with(".so") || name.ends_with(".dll") || name.ends_with(".dylib");
+            // Extrahiere nur .so / .dll / .dylib / .jnilib (alte macOS-Natives, z.B. jinput)
+            let native_ext = [".so", ".dll", ".dylib", ".jnilib"]
+                .iter()
+                .any(|ext| name.ends_with(ext));
             if !native_ext {
                 continue;
             }
@@ -3122,18 +3161,30 @@ maxThreads = -1
     /// Findet oder installiert Java mit der passenden Version.
     /// `max_major`: Wenn gesetzt, wird NUR Java im Bereich [required_major, max_major] akzeptiert.
     ///              Wichtig für alte Forge-Versionen die Nashorn brauchen (Java ≤ 14).
+    /// `arch`: Architektur, die die nativen Bibliotheken verlangen (nur auf Apple Silicon relevant).
+    ///
+    /// Auf macOS zählt nur genau `required_major`: Ein zufällig installiertes neueres JDK bricht
+    /// alte Versionen (LWJGL 2, Mod-Loader); das passende Java lädt der Launcher selbst.
     async fn ensure_java_installed(
         &self,
         required_major: u32,
         max_major: Option<u32>,
+        arch: JavaArch,
     ) -> Result<String> {
+        let arch = java_platform::available_arch(required_major, arch);
+        java_platform::check_rosetta(arch).await?;
         let java_bin_name = if cfg!(windows) { "java.exe" } else { "java" };
 
-        let version_ok =
-            |v: u32| -> bool { v >= required_major && max_major.is_none_or(|max| v <= max) };
-
+        let version_ok = |v: u32| -> bool {
+            v >= required_major
+                && max_major.is_none_or(|max| v <= max)
+                && (!cfg!(target_os = "macos") || v == required_major)
+        };
 
         let javaw_ok = |java_path: &str| -> bool {
+            if !java_platform::arch_matches(Path::new(java_path), arch) {
+                return false;
+            }
             #[cfg(windows)]
             {
                 let p = std::path::Path::new(java_path);
@@ -3178,8 +3229,8 @@ maxThreads = -1
         // sonst required_major (wie bisher)
         let target_version = required_major;
 
-        let java_dir = java_base_dir.join(format!("java-{}", target_version));
-        let java_bin = java_dir.join("bin").join(java_bin_name);
+        let java_dir = java_base_dir.join(java_platform::managed_dir_name(target_version, arch));
+        let java_bin = defaults::java_bin_in(&java_dir);
         if java_bin.exists() {
             let installed = Self::java_major_version(&java_bin.display().to_string()).await;
             if version_ok(installed) && javaw_ok(&java_bin.display().to_string()) {
@@ -3192,7 +3243,7 @@ maxThreads = -1
             if let Ok(entries) = std::fs::read_dir(&java_base_dir) {
                 for entry in entries.flatten() {
                     if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                        let candidate = entry.path().join("bin").join(java_bin_name);
+                        let candidate = defaults::java_bin_in(&entry.path());
                         if candidate.exists() {
                             let v =
                                 Self::java_major_version(&candidate.display().to_string()).await;
@@ -3346,14 +3397,24 @@ maxThreads = -1
             }
         }
 
-        // java / java.exe auf PATH testen
+        // macOS: installierte JDKs mit vollem Pfad (Horizon braucht den Java-Ordner)
+        for candidate in java_platform::macos_system_javas() {
+            let path = candidate.display().to_string();
+            if version_ok(Self::java_major_version(&path).await) && javaw_ok(&path) {
+                tracing::info!("Using macOS system Java {}: {}", required_major, path);
+                return Ok(path);
+            }
+        }
+
+        // java / java.exe auf PATH testen (auf macOS oben schon mit vollem Pfad geprüft)
         let path_bin = if cfg!(windows) { "java.exe" } else { "java" };
-        if tokio::process::Command::new(path_bin)
-            .arg("-version")
-            .hide_console_window()
-            .output()
-            .await
-            .is_ok()
+        if !cfg!(target_os = "macos")
+            && tokio::process::Command::new(path_bin)
+                .arg("-version")
+                .hide_console_window()
+                .output()
+                .await
+                .is_ok()
         {
             let v = Self::java_major_version(path_bin).await;
             if version_ok(v) && javaw_ok(path_bin) {
@@ -3364,7 +3425,8 @@ maxThreads = -1
         // 4. Auto-download from Adoptium
         tracing::info!("Downloading Java {} from Adoptium...", target_version);
         tokio::fs::create_dir_all(&java_dir).await?;
-        self.download_java(&java_dir, target_version).await?;
+        self.download_java(&java_dir, target_version, arch).await?;
+        let java_bin = defaults::java_bin_in(&java_dir);
         if java_bin.exists() {
             let v = Self::java_major_version(&java_bin.display().to_string()).await;
             if version_ok(v) {
@@ -3416,7 +3478,7 @@ maxThreads = -1
         }
         0
     }
-    async fn download_java(&self, java_dir: &Path, major: u32) -> Result<()> {
+    async fn download_java(&self, java_dir: &Path, major: u32, arch: JavaArch) -> Result<()> {
         let os = if cfg!(target_os = "windows") {
             "windows"
         } else if cfg!(target_os = "macos") {
@@ -3424,16 +3486,14 @@ maxThreads = -1
         } else {
             "linux"
         };
-        let arch = if cfg!(target_arch = "aarch64") {
-            "aarch64"
-        } else {
-            "x64"
-        };
+        let arch = arch.adoptium_name();
+        // Java 16 (Minecraft 1.17) gibt es bei Adoptium nur als JDK
+        let image = if major == 16 { "jdk" } else { "jre" };
         let url = format!(
-            "https://api.adoptium.net/v3/binary/latest/{}/ga/{}/{}/jre/hotspot/normal/eclipse",
-            major, os, arch
+            "https://api.adoptium.net/v3/binary/latest/{}/ga/{}/{}/{}/hotspot/normal/eclipse",
+            major, os, arch, image
         );
-        tracing::info!("Downloading Java {} JRE from Adoptium...", major);
+        tracing::info!("Downloading Java {} {} ({}) from Adoptium...", major, image, arch);
         let archive_name = if cfg!(windows) {
             "java_download.zip"
         } else {
@@ -3474,7 +3534,7 @@ maxThreads = -1
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let bin = java_dir.join("bin").join("java");
+            let bin = defaults::java_bin_in(java_dir);
             if bin.exists() {
                 let mut perms = std::fs::metadata(&bin)?.permissions();
                 perms.set_mode(0o755);
@@ -3686,4 +3746,52 @@ fn walkdir_find_natives_suffix(dir: &Path, suffix: &str) -> std::io::Result<Vec<
         }
     }
     Ok(results)
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    use crate::types::version::ModLoader;
+
+    /// Startet ein echtes Minecraft (offline) über den normalen Startweg und wartet, bis das
+    /// Spiel seinen Ton geladen hat – dann stehen Java, Natives und Fenster. Danach wird es beendet.
+    /// Mit eigenem `HOME` bleibt der echte Launcher-Ordner unberührt:
+    /// `HOME=/tmp/lion LION_LIVE=fabric:1.20.1 cargo test live_launch -- --ignored --nocapture`
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "benötigt Internet, lädt mehrere hundert MB und öffnet Minecraft"]
+    async fn live_launch() {
+        crate::utils::logging::init_logging();
+        let target = std::env::var("LION_LIVE").unwrap_or_else(|_| "vanilla:1.21.1".to_string());
+        let (loader, version) = target.split_once(':').expect("loader:version");
+        let loader = match loader {
+            "fabric" => ModLoader::Fabric,
+            "quilt" => ModLoader::Quilt,
+            "forge" => ModLoader::Forge,
+            "neoforge" => ModLoader::NeoForge,
+            _ => ModLoader::Vanilla,
+        };
+        let mut profile =
+            Profile::new(target.clone(), version.to_string(), loader, "latest".to_string());
+        profile.memory_mb = Some(2048);
+
+        MinecraftLauncher::new()
+            .unwrap()
+            .launch(&profile, "LionTest", "00000000000000000000000000000000", None)
+            .await
+            .expect("launch");
+
+        let log = profile.game_dir.join("logs").join("latest.log");
+        let mut loaded = false;
+        for _ in 0..180 {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let text = std::fs::read(&log).unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            loaded = text.contains("Sound engine started") || text.contains("OpenAL initialized");
+            if loaded || !get_running_profile_ids().contains(&profile.id) {
+                break;
+            }
+        }
+        kill_running_process(&profile.id);
+        assert!(loaded, "{target}: Spiel nicht geladen, siehe {}", log.display());
+    }
 }

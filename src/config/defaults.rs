@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn launcher_dir() -> PathBuf {
     directories::ProjectDirs::from("com", "lionlauncher", "Lion-Launcher")
@@ -44,6 +44,19 @@ pub fn skins_dir() -> PathBuf {
 
 pub fn java_dir() -> PathBuf {
     launcher_dir().join("java")
+}
+
+/// Pfad zu `java` in einer Java-Installation. Auf macOS liegt es im Bundle unter
+/// `Contents/Home/bin`, überall sonst (und in manchen macOS-Archiven) direkt unter `bin`.
+pub fn java_bin_in(java_root: &Path) -> PathBuf {
+    let name = if cfg!(windows) { "java.exe" } else { "java" };
+    if cfg!(target_os = "macos") {
+        let bundled = java_root.join("Contents/Home/bin").join(name);
+        if bundled.exists() {
+            return bundled;
+        }
+    }
+    java_root.join("bin").join(name)
 }
 
 pub fn shared_settings_file() -> PathBuf {

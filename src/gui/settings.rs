@@ -12,19 +12,10 @@ pub struct JavaRuntimeOption {
     pub path: Option<String>,
 }
 
-fn java_bin_name() -> &'static str {
-    if cfg!(windows) {
-        "java.exe"
-    } else {
-        "java"
-    }
-}
-
 fn managed_java_bin_for_major(major: u32) -> std::path::PathBuf {
-    crate::config::defaults::java_dir()
-        .join(format!("java-{}", major))
-        .join("bin")
-        .join(java_bin_name())
+    crate::config::defaults::java_bin_in(
+        &crate::config::defaults::java_dir().join(format!("java-{}", major)),
+    )
 }
 
 async fn detect_latest_stable_jdk_major() -> u32 {
@@ -100,12 +91,13 @@ pub async fn get_java_runtime_options() -> Result<Vec<JavaRuntimeOption>, String
 
     // Add current PATH java (if any) as extra selectable runtime.
     let path_java = if cfg!(windows) { "java.exe" } else { "java" };
-    if tokio::process::Command::new(path_java)
-        .arg("-version")
-        .hide_console_window()
-        .output()
-        .await
-        .is_ok()
+    if crate::core::minecraft::path_java_usable()
+        && tokio::process::Command::new(path_java)
+            .arg("-version")
+            .hide_console_window()
+            .output()
+            .await
+            .is_ok()
     {
         let major = crate::core::minecraft::detect_java_runtime_major(path_java).await;
         if major > 0 {

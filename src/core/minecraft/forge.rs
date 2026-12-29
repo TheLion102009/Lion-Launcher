@@ -1327,9 +1327,7 @@ pub fn find_java_binary() -> String {
         }
     }
     // Launcher-managed Java – direkt
-    let managed = crate::config::defaults::java_dir()
-        .join("bin")
-        .join(java_bin_name);
+    let managed = crate::config::defaults::java_bin_in(&crate::config::defaults::java_dir());
     if managed.exists() {
         return managed.display().to_string();
     }
@@ -1337,7 +1335,7 @@ pub fn find_java_binary() -> String {
     // Bevorzuge Java 21 vor 17 vor anderen Versionen
     let java_dir = crate::config::defaults::java_dir();
     for preferred in &["java-21", "java-17", "java-11", "java-8"] {
-        let p = java_dir.join(preferred).join("bin").join(java_bin_name);
+        let p = crate::config::defaults::java_bin_in(&java_dir.join(preferred));
         if p.exists() {
             return p.display().to_string();
         }
@@ -1346,7 +1344,7 @@ pub fn find_java_binary() -> String {
     if let Ok(entries) = std::fs::read_dir(&java_dir) {
         for entry in entries.flatten() {
             if entry.path().is_dir() {
-                let p = entry.path().join("bin").join(java_bin_name);
+                let p = crate::config::defaults::java_bin_in(&entry.path());
                 if p.exists() {
                     return p.display().to_string();
                 }

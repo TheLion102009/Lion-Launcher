@@ -1670,7 +1670,13 @@ async fn resolve_server_java(profile: &ServerProfile, console: &ConsoleBuffer) -
     let required_java = resolve_required_java_for_profile(profile).await?;
     let configured_java = resolve_java_binary().await;
 
-    match detect_java_major(&configured_java) {
+    // macOS ohne JDK: `java` ist nur ein Platzhalter, der zur Installation auffordert
+    let detected = if configured_java == "java" && !crate::core::minecraft::path_java_usable() {
+        Err("Kein Java installiert".to_string())
+    } else {
+        detect_java_major(&configured_java)
+    };
+    match detected {
         Ok(detected_java) if detected_java >= required_java => Ok(configured_java),
         Ok(detected_java) if configured_java != "java" => Err(format!(
             "Java {} erkannt, aber mindestens Java {} wird fuer {} benoetigt. Bitte in Settings eine neuere Java-Version waehlen.",
