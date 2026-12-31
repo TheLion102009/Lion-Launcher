@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use std::io;
 use std::path::{Path, PathBuf};
 
-const REGISTRY: &str = "run-leases";
+pub(super) const REGISTRY: &str = "run-leases";
 const GATE: &str = "gate";
 
 /// Registriert die Ordner, die `program` mit diesen Ressourcen und diesem Spielordner prüft.

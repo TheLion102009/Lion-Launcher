@@ -13,6 +13,9 @@ pub struct LauncherConfig {
     /// LionCraft-Server (mc.lion-craft.net) automatisch in die Serverliste aller Profile eintragen
     #[serde(default = "enabled")]
     pub lioncraft_server: bool,
+    /// Minecraft und lokale Server abgeschottet starten (siehe `core::sandbox`)
+    #[serde(default = "enabled")]
+    pub sandbox: bool,
 }
 
 /// Funktionen, die ohne direkte Aktion Verbindungen ins Internet aufbauen (siehe PRIVACY.md).
@@ -81,6 +84,7 @@ impl Default for LauncherConfig {
             appearance: AppearanceSettings::default(),
             privacy: PrivacySettings::default(),
             lioncraft_server: true,
+            sandbox: true,
         }
     }
 }

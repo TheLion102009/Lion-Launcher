@@ -69,7 +69,8 @@
 }
 
 body {
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+    -webkit-font-smoothing: antialiased;
     background-color: var(--bg-dark);
     color: var(--text-primary);
     overflow: hidden;
@@ -161,18 +162,24 @@ body {
 .nav-item {
     padding: 13px;
     margin: 5px 0;
-    background-color: var(--bg-light);
-    border-radius: 8px;
+    border-radius: 10px;
     cursor: pointer;
-    transition: all 0.3s;
+    transition: color 0.25s ease, background-color 0.2s ease, transform 0.25s var(--ease-out);
     display: flex;
     align-items: center;
     justify-content: center;
     font-size: 22px;
 }
 
-.nav-item:hover, .nav-item.active {
-    background-color: var(--gold);
+.nav-item:hover:not(.active) {
+    background-color: var(--hover-tint);
+}
+
+.nav-item:active {
+    transform: scale(0.94);
+}
+
+.nav-item.active {
     color: var(--bg-dark);
 }
 
@@ -194,20 +201,9 @@ body {
     align-items: center;
     gap: 2px;
     padding: 3px;
-    background: linear-gradient(160deg, rgba(28, 28, 28, 0.96), rgba(40, 40, 40, 0.9));
+    background: var(--bg-dark);
     border-radius: 10px;
-    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
     z-index: 300;
-}
-
-.history-nav::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border: 1px solid var(--gold);
-    border-radius: 10px;
-    opacity: 0.28;
-    pointer-events: none;
 }
 
 .history-nav-btn {
@@ -253,34 +249,10 @@ body {
     min-width: 140px;
     max-width: 200px;
     padding: 5px 7px;
-    background: linear-gradient(160deg, rgba(28, 28, 28, 0.96), rgba(40, 40, 40, 0.9));
-    border: 1px solid transparent;
-    border-radius: 12px;
-    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
-    backdrop-filter: blur(8px);
+    background: var(--bg-dark);
+    border-radius: 10px;
     z-index: 300;
     overflow: hidden;
-}
-
-.session-widget::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border: 1px solid var(--gold);
-    border-radius: 12px;
-    opacity: 0.28;
-    pointer-events: none;
-}
-
-.session-widget::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 2px;
-    bottom: 2px;
-    width: 1px;
-    background: var(--gold);
-    opacity: 0.3;
 }
 
 .session-widget-main {
@@ -409,9 +381,9 @@ body {
 }
 
 @keyframes sessionPulse {
-    0% { transform: translateY(-4px); box-shadow: 0 0 0 rgba(255, 215, 0, 0); }
-    45% { transform: translateY(0); box-shadow: 0 0 0 1px var(--gold), 0 0 18px var(--gold); }
-    100% { transform: translateY(0); box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36); }
+    0% { transform: scale(1); }
+    40% { transform: scale(1.04); }
+    100% { transform: scale(1); }
 }
 
 .header {
@@ -449,24 +421,90 @@ body {
 
 .profile-card {
     background-color: var(--bg-medium);
-    border-radius: 10px;
-    padding: 20px;
+    border-radius: 14px;
+    padding: 16px;
     cursor: pointer;
-    transition: all 0.3s;
-    border: 2px solid transparent;
+    border: 1px solid transparent;
+    transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.35s var(--ease-out), transform 0.35s var(--ease-out);
 }
 
 .profile-card:hover {
+    border-color: var(--hairline);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+    transform: translateY(-2px);
+}
+
+.profile-card:active:not(:has(button:active)) {
+    transform: scale(0.985);
+}
+
+/* Steht oben rechts auf dem Bild; das Menü öffnet sich immer hier – auch bei Rechtsklick */
+.profile-menu-btn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 50%;
+    background: rgba(20, 20, 20, 0.62);
+    color: #fff;
+    font-size: 15px;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.2s ease, background-color 0.2s ease, transform 0.25s var(--ease-out);
+}
+
+.profile-card:hover .profile-menu-btn,
+.profile-menu-btn:focus-visible,
+.profile-menu-btn[aria-expanded] {
+    opacity: 1;
+}
+
+.profile-menu-btn:hover,
+.profile-menu-btn[aria-expanded] {
+    background: rgba(20, 20, 20, 0.85);
+}
+
+.profile-menu-btn:active {
+    transform: scale(0.9);
+}
+
+.profile-card-create {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-height: 150px;
+    background: none;
+    border: 1.5px dashed color-mix(in srgb, var(--gold) 55%, transparent);
+    color: var(--gold);
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.profile-card-create .bi {
+    font-size: 34px;
+    line-height: 1;
+}
+
+.profile-card-create:hover {
+    background: color-mix(in srgb, var(--gold) 6%, transparent);
     border-color: var(--gold);
-    transform: translateY(-5px);
+    box-shadow: none;
 }
 
 .profile-icon {
+    position: relative;
     width: 100%;
     height: 150px;
     background-color: var(--bg-light);
-    border-radius: 8px;
-    margin-bottom: 15px;
+    border-radius: 9px;
+    margin-bottom: 14px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -474,13 +512,16 @@ body {
 }
 
 .profile-name {
-    font-size: 18px;
-    font-weight: bold;
-    margin-bottom: 8px;
+    overflow: hidden;
+    font-size: 16px;
+    font-weight: 600;
+    margin-bottom: 4px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .profile-info {
-    font-size: 14px;
+    font-size: 13px;
     color: var(--text-secondary);
 }
 
@@ -497,22 +538,23 @@ body {
 }
 
 .server-card {
-    background: linear-gradient(160deg, var(--bg-medium), var(--bg-light));
-    border: 1px solid var(--bg-light);
-    border-radius: 12px;
+    background: var(--bg-medium);
+    border: 1px solid transparent;
+    border-radius: 14px;
     padding: 18px;
     cursor: pointer;
-    transition: all 0.25s ease;
+    transition: border-color 0.25s ease, box-shadow 0.35s var(--ease-out), transform 0.35s var(--ease-out);
 }
 
 .server-card:hover {
-    border-color: var(--gold);
-    transform: translateY(-4px);
-    box-shadow: 0 10px 18px rgba(0, 0, 0, 0.25);
+    border-color: var(--hairline);
+    transform: translateY(-2px);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
 }
 
 .server-card-create {
-    border: 2px dashed var(--gold);
+    background: none;
+    border: 1.5px dashed color-mix(in srgb, var(--gold) 55%, transparent);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -612,36 +654,49 @@ body {
 }
 
 .server-tab-inner .server-detail-tab {
+    background: none;
     border-radius: 999px;
-    border: 1px solid transparent;
     color: var(--text-secondary);
     font-size: 14px;
-    transition: all 0.24s ease;
-    transform: scale(1);
 }
 
 .server-tab-inner .server-detail-tab:hover {
-    color: #ffffff;
-    border-color: rgba(255, 215, 0, 0.35);
+    color: var(--text-primary);
 }
 
 .server-tab-inner .server-detail-tab.active {
-    color: #ffffff;
-    font-size: 15px;
-    transform: scale(1.05);
-    border-color: rgba(255, 215, 0, 0.8);
-    background: rgba(255, 215, 0, 0.18);
-    box-shadow:
-        0 0 0 1px rgba(255, 215, 0, 0.28),
-        0 8px 22px rgba(255, 215, 0, 0.2),
-        inset 0 0 18px rgba(255, 215, 0, 0.2);
-    backdrop-filter: blur(8px);
+    color: var(--bg-dark);
 }
 
-.server-tab-inner .server-detail-tab.active:hover {
-    color: #ffffff;
-    transform: scale(1.06);
-    background: rgba(255, 215, 0, 0.2);
+/* Haupt-Tabs eines Profils */
+.main-category-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 5px;
+    background: var(--bg-medium);
+    border-radius: 13px;
+}
+
+.main-category-tab {
+    padding: 9px 22px;
+    background: none;
+    border: none;
+    border-radius: 9px;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color 0.25s ease;
+}
+
+.main-category-tab:hover {
+    color: var(--text-primary);
+}
+
+.main-category-tab.active {
+    color: var(--bg-dark);
 }
 
 #server-detail-content.server-tab-enter {
@@ -660,7 +715,7 @@ body {
 }
 
 .server-settings-panel {
-    background: linear-gradient(160deg, var(--bg-medium), rgba(255, 255, 255, 0.01));
+    background: var(--bg-medium);
     border: 1px solid var(--bg-light);
     border-radius: 12px;
     padding: 14px;
@@ -735,60 +790,16 @@ body {
     font-size: 13px;
 }
 
-.switch {
-    position: relative;
-    display: inline-block;
-    width: 46px;
-    height: 26px;
-    flex-shrink: 0;
-}
-
-.switch input {
-    opacity: 0;
-    width: 0;
-    height: 0;
-}
-
-.switch-slider {
-    position: absolute;
-    cursor: pointer;
-    inset: 0;
-    background: rgba(255, 255, 255, 0.22);
-    border-radius: 999px;
-    transition: all 0.2s ease;
-}
-
-.switch-slider:before {
-    content: "";
-    position: absolute;
-    width: 20px;
-    height: 20px;
-    left: 3px;
-    top: 3px;
-    background: #ffffff;
-    border-radius: 50%;
-    transition: transform 0.2s ease;
-}
-
-.switch input:checked + .switch-slider {
-    background: linear-gradient(135deg, #ffd64a, #f7b500);
-    box-shadow: 0 0 12px rgba(255, 215, 0, 0.45);
-}
-
-.switch input:checked + .switch-slider:before {
-    transform: translateX(20px);
-}
-
 /* Profil-Detailbox: bessere visuelle Abgrenzung von Controls */
 #main-category-shell button,
 #main-category-shell .btn {
-    box-shadow: inset 0 0 0 1px #4a4a4a;
+    box-shadow: inset 0 0 0 1px var(--hairline);
 }
 
 #main-category-shell input[type="text"],
 #main-category-shell input[type="search"],
 #main-category-shell select {
-    border: 1px solid #4a4a4a !important;
+    border: 1px solid var(--hairline) !important;
 }
 
 /* Buttons */
@@ -797,15 +808,24 @@ body {
     background-color: var(--gold);
     color: var(--bg-dark);
     border: none;
-    border-radius: 5px;
-    font-weight: bold;
+    border-radius: 8px;
+    font-family: inherit;
+    font-weight: 600;
     cursor: pointer;
-    transition: all 0.3s;
+    transition: background-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.25s var(--ease-out);
 }
 
 .btn:hover {
     background-color: var(--gold-hover);
-    transform: scale(1.05);
+}
+
+.btn:active:not(:disabled) {
+    transform: scale(0.97);
+}
+
+.btn:disabled {
+    opacity: 0.45;
+    cursor: default;
 }
 
 .btn-secondary {
@@ -814,7 +834,7 @@ body {
 }
 
 .btn-secondary:hover {
-    background-color: var(--bg-medium);
+    background-color: color-mix(in srgb, var(--text-primary) 10%, var(--bg-light));
 }
 
 /* Karte einer installierten Mod im Content-Tab eines Profils */
@@ -1000,49 +1020,65 @@ body {
     width: 100%;
     padding: 12px 20px;
     background-color: var(--bg-medium);
-    border: 2px solid var(--gold);
-    border-radius: 8px;
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
     color: var(--text-primary);
-    font-size: 16px;
+    font-size: 15px;
+    transition: border-color 0.2s ease;
     margin-bottom: 20px;
 }
 
 .search-bar:focus {
     outline: none;
-    border-color: var(--gold-hover);
+    border-color: var(--gold);
 }
 
 /* Modal */
 .modal {
-    display: none;
+    display: flex;
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 0.2s ease, visibility 0s 0.2s;
     position: fixed;
     top: 0;
     left: 0;
     width: 100%;
     height: 100%;
-    background-color: rgba(0, 0, 0, 0.7);
+    background-color: rgba(0, 0, 0, 0.55);
     align-items: center;
     justify-content: center;
     z-index: 1000;
 }
 
 .modal.active {
-    display: flex;
+    visibility: visible;
+    opacity: 1;
+    transition: opacity 0.2s ease;
+}
+
+.modal > * {
+    transform: translateY(10px) scale(0.96);
+    transition: transform 0.32s var(--ease-out);
+}
+
+.modal.active > * {
+    transform: none;
 }
 
 .modal-content {
     background-color: var(--bg-medium);
-    border-radius: 10px;
-    padding: 30px;
+    border: 0.5px solid var(--hairline);
+    border-radius: 16px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+    padding: 26px;
     max-width: 500px;
     width: 90%;
-    border: 2px solid var(--gold);
 }
 
 .modal-header {
-    font-size: 24px;
-    font-weight: bold;
-    color: var(--gold);
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--text-primary);
     margin-bottom: 20px;
 }
 
@@ -1111,62 +1147,18 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-    background: var(--bg-dark);
+    background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-    background: var(--gold);
-    border-radius: 5px;
+    background: color-mix(in srgb, var(--text-primary) 24%, transparent);
+    background-clip: padding-box;
+    border: 2px solid transparent;
+    border-radius: 6px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: var(--gold-hover);
-}
-
-/* Toggle Switch */
-.switch {
-    position: relative;
-    display: inline-block;
-    width: 50px;
-    height: 26px;
-}
-
-.switch input {
-    opacity: 0;
-    width: 0;
-    height: 0;
-}
-
-.settings-sync-slider {
-    position: absolute;
-    cursor: pointer;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background-color: var(--bg-medium);
-    transition: 0.3s;
-    border-radius: 26px;
-}
-
-.settings-sync-slider:before {
-    position: absolute;
-    content: "";
-    height: 20px;
-    width: 20px;
-    left: 3px;
-    bottom: 3px;
-    background-color: white;
-    transition: 0.3s;
-    border-radius: 50%;
-}
-
-.switch input:checked + .settings-sync-slider {
-    background-color: var(--gold);
-}
-
-.switch input:checked + .settings-sync-slider:before {
-    transform: translateX(24px);
+    background-color: color-mix(in srgb, var(--text-primary) 40%, transparent);
 }
 
 /* Live-Log Puls-Animation */
@@ -2649,7 +2641,6 @@ button.server-address-badge:hover {
     border-radius: 50%;
     background: var(--gold);
     border: 2px solid var(--bg-medium);
-    box-shadow: 0 0 6px rgba(255, 215, 0, 0.7);
 }
 
 /* Auf dem aktiven (gelben) Knopf dunkel füllen, damit der Punkt sichtbar bleibt */
@@ -2714,62 +2705,6 @@ button.server-address-badge:hover {
     color: var(--text-secondary);
     font-size: 12px;
     cursor: pointer;
-}
-
-/* ── An/Aus-Schalter (Mods, Server-Inhalte) ──────────────────────────────── */
-.lion-toggle {
-    position: relative;
-    display: inline-block;
-    flex-shrink: 0;
-    width: 40px;
-    height: 22px;
-    cursor: pointer;
-}
-
-.lion-toggle input {
-    position: absolute;
-    width: 0;
-    height: 0;
-    opacity: 0;
-}
-
-.lion-toggle-slider {
-    position: absolute;
-    inset: 0;
-    background: var(--bg-light);
-    border-radius: 999px;
-    transition: background 0.2s;
-}
-
-.lion-toggle-slider::before {
-    content: "";
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: 16px;
-    height: 16px;
-    background: #9e9e9e;
-    border-radius: 50%;
-    transition: transform 0.2s, background 0.2s;
-}
-
-.lion-toggle input:checked + .lion-toggle-slider {
-    background: var(--gold);
-}
-
-.lion-toggle input:checked + .lion-toggle-slider::before {
-    transform: translateX(18px);
-    background: var(--bg-dark);
-}
-
-.lion-toggle input:focus-visible + .lion-toggle-slider {
-    outline: 2px solid var(--gold);
-    outline-offset: 2px;
-}
-
-.lion-toggle input:disabled + .lion-toggle-slider {
-    opacity: 0.4;
-    cursor: not-allowed;
 }
 
 /* ── Freunde-Leiste (eingeklappt) ─────────────────────────────────────────── */
@@ -2998,20 +2933,12 @@ button.server-address-badge:hover {
 }
 
 .settings-tab.active {
-    background: var(--bg-medium);
+    background: none;
     color: var(--gold);
-    font-weight: 600;
 }
 
-.settings-tab.active::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 8px;
-    bottom: 8px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--gold);
+.settings-nav > .tab-pill {
+    background: var(--bg-medium);
 }
 
 /* Neues Launcher-Update */
@@ -3022,7 +2949,6 @@ button.server-address-badge:hover {
     margin-left: auto;
     border-radius: 50%;
     background: var(--gold);
-    box-shadow: 0 0 8px var(--gold);
 }
 
 .settings-panels {
@@ -3489,9 +3415,6 @@ select.settings-input option {
         white-space: nowrap;
     }
 
-    .settings-tab.active::before {
-        display: none;
-    }
 }
 
 /* Zweitrangige Buttons heben sich sonst kaum von der Karte ab */
@@ -4049,20 +3972,12 @@ select.settings-input option {
 }
 
 .mcu-tool-btn.active {
-    background: var(--bg-medium);
+    background: none;
     color: var(--gold);
-    font-weight: 600;
 }
 
-.mcu-tool-btn.active::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 7px;
-    bottom: 7px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--gold);
+.mcu-tool-list > .tab-pill {
+    background: var(--bg-medium);
 }
 
 .mcu-panel {
@@ -4351,9 +4266,12 @@ select.settings-input option {
 }
 
 .mcu-segmented button.active {
-    background: var(--bg-light);
     color: var(--gold);
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.mcu-segmented > .tab-pill {
+    background: var(--bg-light);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
 }
 
 .mcu-chips {
@@ -4751,8 +4669,13 @@ select.settings-input option {
 }
 
 .mcu-tabs button.active {
-    border-bottom-color: var(--gold);
     color: var(--gold);
+}
+
+.mcu-tabs > .tab-pill {
+    top: auto !important;
+    height: 2px;
+    border-radius: 1px !important;
 }
 
 .mcu-gradient-stops {
@@ -5578,7 +5501,7 @@ select.settings-input option {
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
-    transition: background 0.15s, color 0.15s;
+    transition: color 0.2s ease;
 }
 
 .mcu-subtabs button:hover {
@@ -5586,8 +5509,11 @@ select.settings-input option {
 }
 
 .mcu-subtabs button.active {
-    background: var(--bg-dark);
     color: var(--gold);
+}
+
+.mcu-subtabs > .tab-pill {
+    background: var(--bg-dark);
 }
 
 .mcu-subtab-body {
@@ -5712,7 +5638,6 @@ select.settings-input option {
     height: 8px;
     border-radius: 50%;
     background: var(--gold);
-    box-shadow: 0 0 6px var(--gold);
 }
 
 .mcu-item-grid-small {

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    if [ -e /etc/apparmor.d/lion-launcher ]; then
+        apparmor_parser -R /etc/apparmor.d/lion-launcher 2>/dev/null || true
+        rm -f /etc/apparmor.d/lion-launcher
+    fi
+fi

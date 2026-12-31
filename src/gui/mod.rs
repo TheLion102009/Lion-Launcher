@@ -18,11 +18,25 @@ pub mod server_content;
 pub mod server_manager;
 pub mod settings;
 pub mod themes;
+pub mod touch_bar;
 pub mod updater;
 
 #[tauri::command]
 pub fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
+}
+
+/// Kann dieses System Minecraft geschützt starten, und ist es eingeschaltet?
+#[tauri::command]
+pub async fn sandbox_status() -> crate::core::sandbox::Status {
+    crate::core::sandbox::status().await
+}
+
+#[tauri::command]
+pub async fn set_sandbox(enabled: bool) -> Result<(), String> {
+    let mut config = settings::load_config().await?;
+    config.sandbox = enabled;
+    settings::save_config(config).await
 }
 
 #[tauri::command]

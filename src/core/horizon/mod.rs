@@ -100,6 +100,11 @@ async fn require_microsoft() -> Result<(), String> {
     }
 }
 
+/// Registrierung laufender Spiele; gibt es nur, wenn der Horizon-Launcher sie eingeschaltet hat.
+pub fn run_leases_dir() -> std::path::PathBuf {
+    build::launcher_home().join(leases::REGISTRY)
+}
+
 /// Ordner, die Horizon im Spielordner erwartet (`content.md`).
 fn create_game_folders(game_dir: &Path) {
     for folder in [
@@ -415,8 +420,9 @@ pub async fn launch(
             push(option, Some(std::ffi::OsStr::new(value)));
         }
     }
+    command.current_dir(game_dir);
+    let mut command = crate::core::sandbox::protect(command, Path::new(game_dir)).await;
     command
-        .current_dir(game_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -438,7 +444,7 @@ pub async fn launch(
             .map_err(|e| format!("Sitzung konnte nicht übergeben werden: {e}"))?;
     }
 
-    let pid = child.id();
+    let pid = crate::core::sandbox::game_pid(child.id()).await;
     tracing::info!("Horizon {} gestartet mit PID {}", ready.build_id, pid);
 
     if let Some(stdout) = child.stdout.take() {

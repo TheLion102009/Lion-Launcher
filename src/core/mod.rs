@@ -6,4 +6,5 @@ pub mod http;
 pub mod minecraft;
 pub mod mods;
 pub mod profiles;
+pub mod sandbox;
 pub mod servers;

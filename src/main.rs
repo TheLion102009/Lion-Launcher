@@ -53,11 +53,15 @@ fn main() {
             #[cfg(debug_assertions)]
             window.open_devtools();
 
+            #[cfg(target_os = "macos")]
+            gui::touch_bar::install(&window);
+
             // Freunde & geteilte Instanzen (P2P, ohne eigenen Server)
             gui::friends::start(app.handle().clone());
             gui::discord::start();
             gui::background::start(app.handle().clone());
             gui::lioncraft::start();
+            core::sandbox::start_open_requests();
             // Sprachausgabe für Minecraft unter Linux vorbereiten (flite)
             core::minecraft::prefetch_narrator();
             Ok(())
@@ -116,6 +120,9 @@ fn main() {
             gui::get_config,
             gui::save_config,
             gui::lioncraft::set_lioncraft_server,
+            gui::sandbox_status,
+            gui::set_sandbox,
+            gui::touch_bar::touch_bar_update,
             // MC Utilities
             gui::mcutils::mcutils_save_file,
             gui::mcutils::mcutils_server_info,

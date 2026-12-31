@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lion Launcher</title>
     <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="motion.css">
     <!-- Lokal gebündelt (funktioniert auch offline): bootstrap-icons 1.11.3, skinview3d 3.4.1 (beide MIT) -->
     <link rel="stylesheet" href="vendor/bootstrap-icons/bootstrap-icons.min.css">
     <script src="vendor/skinview3d/skinview3d.bundle.js"></script>
@@ -111,31 +112,11 @@
                     <input type="text" class="search-bar" id="mod-search" aria-label="Search content" data-i18n-placeholder="search_placeholder" placeholder="Search content...">
 
                     <!-- Content Categories -->
-                    <div style="display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap;">
-                        <button class="btn btn-secondary active" data-content-type="mods"
-                                onclick="switchContentType('mods')"
-                                style="padding: 8px 20px; font-size: 14px;"
-                                data-i18n="btn_mods">
-                             Mods
-                        </button>
-                        <button class="btn btn-secondary" data-content-type="resourcepacks"
-                                onclick="switchContentType('resourcepacks')"
-                                style="padding: 8px 20px; font-size: 14px;"
-                                data-i18n="btn_resource_packs">
-                             Resource Packs
-                        </button>
-                        <button class="btn btn-secondary" data-content-type="shaderpacks"
-                                onclick="switchContentType('shaderpacks')"
-                                style="padding: 8px 20px; font-size: 14px;"
-                                data-i18n="btn_shader_packs">
-                             Shader Packs
-                        </button>
-                        <button class="btn btn-secondary" data-content-type="modpacks"
-                                onclick="switchContentType('modpacks')"
-                                style="padding: 8px 20px; font-size: 14px;"
-                                data-i18n="btn_modpacks">
-                             Modpacks
-                        </button>
+                    <div class="segmented large" style="margin-bottom: 15px;">
+                        <button class="active" data-content-type="mods" onclick="switchContentType('mods')" data-i18n="btn_mods">Mods</button>
+                        <button data-content-type="resourcepacks" onclick="switchContentType('resourcepacks')" data-i18n="btn_resource_packs">Resource Packs</button>
+                        <button data-content-type="shaderpacks" onclick="switchContentType('shaderpacks')" data-i18n="btn_shader_packs">Shader Packs</button>
+                        <button data-content-type="modpacks" onclick="switchContentType('modpacks')" data-i18n="btn_modpacks">Modpacks</button>
                     </div>
 
                     <div class="mod-browser">
@@ -150,7 +131,7 @@
                                     <span class="collapse-icon" id="collapse-sort" style="transition: transform 0.2s;">▼</span>
                                 </h3>
                                 <div id="filter-sort-content" class="filter-content">
-                                    <select id="filter-sort" class="filter-option" aria-label="Sort by" style="width: 100%; padding: 10px; background: var(--bg-dark); border: 2px solid var(--bg-light); border-radius: 8px; color: #666666; cursor: pointer;">
+                                    <select id="filter-sort" class="filter-option" aria-label="Sort by" style="width: 100%; padding: 10px; background: var(--bg-dark); border: 1px solid var(--hairline); border-radius: 8px; color: var(--text-primary); cursor: pointer;">
                                         <option value="relevance" data-i18n-opt="sort_relevance">Relevance</option>
                                         <option value="downloads" selected data-i18n-opt="sort_downloads">Downloads</option>
                                         <option value="updated" data-i18n-opt="sort_updated">Recently Updated</option>
@@ -166,7 +147,7 @@
                                     <span class="collapse-icon" id="collapse-version" style="transition: transform 0.2s;">▼</span>
                                 </h3>
                                 <div id="filter-version-content" class="filter-content">
-                                    <select id="filter-version" class="filter-option" aria-label="Minecraft version" style="width: 100%; border: none;">
+                                    <select id="filter-version" class="filter-option" aria-label="Minecraft version" style="width: 100%; padding: 10px; background: var(--bg-dark); border: 1px solid var(--hairline); border-radius: 8px; color: var(--text-primary); cursor: pointer;">
                                         <option value="" data-i18n-opt="all_versions">All Versions</option>
                                     </select>
                                     <label style="display: block; margin-top: 10px; font-size: 12px; cursor: pointer;">
@@ -183,7 +164,7 @@
                                     <span class="collapse-icon" id="collapse-loader" style="transition: transform 0.2s;">▼</span>
                                 </h3>
                                 <div id="filter-loader-content" class="filter-content">
-                                    <select id="filter-loader" class="filter-option" aria-label="Mod loader" style="width: 100%; padding: 10px; background: var(--bg-dark); border: 2px solid var(--bg-light); border-radius: 8px; color: #666666; cursor: pointer;">
+                                    <select id="filter-loader" class="filter-option" aria-label="Mod loader" style="width: 100%; padding: 10px; background: var(--bg-dark); border: 1px solid var(--hairline); border-radius: 8px; color: var(--text-primary); cursor: pointer;">
                                         <option value="" data-i18n-opt="all_loaders">All Loaders</option>
                                         <option value="fabric">Fabric</option>
                                         <option value="forge">Forge</option>
@@ -523,6 +504,17 @@
                                 </div>
                                 <div class="settings-row">
                                     <div class="settings-row-text">
+                                        <label for="settings-sandbox" data-i18n="sandbox_label">Geschützter Start</label>
+                                        <p data-i18n="sandbox_hint">Minecraft und lokale Server laufen abgeschottet: Mods kommen nicht an deine Dateien, Passwörter und andere Programme.</p>
+                                        <p id="settings-sandbox-status" class="hidden"></p>
+                                    </div>
+                                    <label class="lion-toggle" title="Geschützter Start">
+                                        <input type="checkbox" id="settings-sandbox" checked>
+                                        <span class="lion-toggle-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="settings-row">
+                                    <div class="settings-row-text">
                                         <label for="settings-lioncraft-server" data-i18n="lioncraft_server_label">LionCraft-Server hinzufügen</label>
                                         <p data-i18n="lioncraft_server_hint">Trägt mc.lion-craft.net automatisch in die Serverliste jedes Profils ein. Ausschalten entfernt den Eintrag wieder.</p>
                                     </div>
@@ -662,6 +654,7 @@
     <input type="file" id="lion-import-input" accept=".lion,application/json" style="display: none;">
 
     <script src="i18n.js"></script>
+    <script src="motion.js"></script>
     <script src="app.js"></script>
     <!-- MC Utilities -->
     <script src="mcutils/core.js"></script>

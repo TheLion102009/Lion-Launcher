@@ -61,11 +61,14 @@
         "bundleMediaFramework": true
       },
       "deb": {
-        "depends": ["libgtk-3-0", "libwebkit2gtk-4.1-0", "libayatana-appindicator3-1", "libasound2"],
+        "depends": ["libgtk-3-0", "libwebkit2gtk-4.1-0", "libayatana-appindicator3-1", "libasound2", "bubblewrap"],
+        "postInstallScript": "pkg/linux/deb/postinst",
+        "postRemoveScript": "pkg/linux/deb/postrm",
         "section": "games",
         "priority": "optional",
         "desktopTemplate": "pkg/linux/lion-launcher.desktop.hbs",
         "files": {
+          "/usr/share/lion-launcher/apparmor": "pkg/linux/deb/apparmor-lion-launcher",
           "/usr/share/mime/packages/lion-launcher.xml": "pkg/linux/lion-launcher-mime.xml",
           "/usr/share/icons/hicolor/32x32/mimetypes/application-x-lion-profile.png": "icons/32x32.png",
           "/usr/share/icons/hicolor/128x128/mimetypes/application-x-lion-profile.png": "icons/128x128.png",
@@ -73,7 +76,7 @@
         }
       },
       "rpm": {
-        "depends": ["alsa-lib"],
+        "depends": ["alsa-lib", "bubblewrap"],
         "release": "1",
         "epoch": 0,
         "desktopTemplate": "pkg/linux/lion-launcher.desktop.hbs",

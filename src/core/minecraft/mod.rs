@@ -1143,10 +1143,11 @@ impl MinecraftLauncher {
         Self::patch_game_options(game_dir).await;
 
         tracing::info!("✅ Starting NeoForge...");
+        let mut cmd = crate::core::sandbox::protect(cmd, game_dir).await;
 
         // Starte das Spiel
         let mut child = cmd.spawn()?;
-        let pid = child.id();
+        let pid = crate::core::sandbox::game_pid(child.id()).await;
         tracing::info!("🎮 Minecraft started with PID: {}", pid);
 
         // PID in globalem Zustand registrieren
@@ -1894,6 +1895,7 @@ maxThreads = -1
 
         // Starte den Prozess
         cmd.current_dir(game_dir);
+        let mut cmd = crate::core::sandbox::protect(cmd, game_dir).await;
         // Auf Windows: Stdio::null() statt inherit(), da Tauri kein Konsolenfenster hat.
         // Forge schreibt Logs ohnehin in latest.log / debug.log im GameDir.
         #[cfg(windows)]
@@ -1910,7 +1912,7 @@ maxThreads = -1
         tracing::info!("Launching Forge {} for MC {}...", loader_version, version);
 
         let mut child = cmd.spawn()?;
-        let pid = child.id();
+        let pid = crate::core::sandbox::game_pid(child.id()).await;
         tracing::info!("Forge started with PID: {}", pid);
 
         let profile_id_owned = profile.id.clone();
@@ -2084,6 +2086,7 @@ maxThreads = -1
         Self::patch_game_options(game_dir).await;
 
         cmd.current_dir(game_dir);
+        let mut cmd = crate::core::sandbox::protect(cmd, game_dir).await;
         // stdout/stderr pipen und via tracing loggen (funktioniert auch ohne Terminal)
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
@@ -2093,7 +2096,7 @@ maxThreads = -1
         let mut child = cmd
             .spawn()
             .map_err(|e| anyhow::anyhow!("Konnte Minecraft nicht starten ({}): {}", java_bin, e))?;
-        let pid = child.id();
+        let pid = crate::core::sandbox::game_pid(child.id()).await;
         tracing::info!("🎮 Minecraft gestartet mit PID: {}", pid);
 
         let profile_id_owned = profile.id.clone();

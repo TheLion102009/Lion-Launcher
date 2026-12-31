@@ -1720,8 +1720,7 @@ async fn prepare_and_spawn_server(server_id: &str, console: &ConsoleBuffer) -> R
     let xmx = profile.memory_mb.max(512);
     let xms = (profile.memory_mb / 2).max(512);
 
-    let mut cmd = Command::new(&java_bin);
-    cmd.hide_console_window();
+    let mut cmd = std::process::Command::new(&java_bin);
     cmd.current_dir(&profile.server_dir)
         .arg(format!("-Xms{}M", xms))
         .arg(format!("-Xmx{}M", xmx));
@@ -1745,8 +1744,12 @@ async fn prepare_and_spawn_server(server_id: &str, console: &ConsoleBuffer) -> R
         }
     }
 
-    cmd.arg("nogui")
-        .stdin(Stdio::piped())
+    cmd.arg("nogui");
+    // Plugins und Server-Mods sind genauso fremde Programme wie Mods im Spiel
+    let cmd = crate::core::sandbox::protect(cmd, Path::new(&profile.server_dir)).await;
+    let mut cmd = Command::from(cmd);
+    cmd.hide_console_window();
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -1760,6 +1763,7 @@ async fn prepare_and_spawn_server(server_id: &str, console: &ConsoleBuffer) -> R
     let pid = child
         .id()
         .ok_or_else(|| "Server-PID konnte nicht ermittelt werden".to_string())?;
+    let pid = crate::core::sandbox::game_pid(pid).await;
 
     let stdout = child
         .stdout
@@ -2339,4 +2343,45 @@ pub async fn upload_server_file(
     tokio::fs::write(path, bytes)
         .await
         .map_err(|e| e.to_string())
+}
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    /// Installiert und startet einen echten Server über den normalen Weg, schickt ihm einen
+    /// Befehl und beendet ihn. Mit eigenem `HOME` bleibt der echte Launcher-Ordner unberührt:
+    /// `HOME=/tmp/lion LION_SERVER=paper:1.21.1 cargo test live_server -- --ignored --nocapture`
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "benötigt Internet und startet einen Minecraft-Server"]
+    async fn live_server() {
+        crate::utils::logging::init_logging();
+        let target = std::env::var("LION_SERVER").unwrap_or_else(|_| "paper:1.21.1".to_string());
+        let (software, version) = target.split_once(':').expect("software:version");
+        let mode = if software == "paper" { "plugins" } else { "modded" };
+        let server = create_server_profile(
+            target.clone(),
+            mode.to_string(),
+            software.to_string(),
+            version.to_string(),
+            "latest".to_string(),
+            Some(25599),
+        )
+        .await
+        .expect("anlegen");
+        start_server_profile(server.id.clone()).await.expect("start");
+
+        let mut output = String::new();
+        for _ in 0..150 {
+            sleep(Duration::from_secs(1)).await;
+            output = get_server_console_output(server.id.clone()).await.unwrap();
+            if output.contains("Done (") || get_running_state(&server.id).is_none() {
+                break;
+            }
+        }
+        let measured = get_running_state(&server.id).and_then(|state| sample_process(state.pid));
+        let stopped = stop_server_profile(server.id.clone()).await;
+        assert!(output.contains("Done ("), "{output}");
+        assert!(measured.is_some_and(|(_, memory)| memory > 0));
+        assert_eq!(stopped, Ok(true));
+    }
 }

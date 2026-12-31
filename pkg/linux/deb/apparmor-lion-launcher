@@ -1,0 +1,10 @@
+# Ubuntu ab 23.10 verbietet Programmen eigene User-Namespaces. Der Launcher braucht sie, um
+# Minecraft mit bubblewrap abzuschotten.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile lion-launcher /usr/bin/{Lion-Launcher,lion-launcher} flags=(unconfined) {
+  userns,
+
+  include if exists <local/lion-launcher>
+}

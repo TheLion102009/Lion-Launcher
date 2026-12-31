@@ -19,6 +19,7 @@ depends=(
     'gdk-pixbuf2'
     'atk'
     'alsa-lib'
+    'bubblewrap'
 )
 makedepends=(
     'rust'

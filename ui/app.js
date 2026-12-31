@@ -519,6 +519,43 @@ function updateAllPlayStopButtons(profileId) {
             btn.onclick = (e) => { e.stopPropagation(); launchProfile(id); };
         }
     });
+    updateTouchBar();
+}
+
+// ── Touch Bar (MacBook) ─────────────────────────────────────────────────────
+const HAS_TOUCH_BAR = navigator.platform.startsWith('Mac');
+let touchBarSent = '';
+
+/** Profil für den Play-Knopf: das offene, sonst ein laufendes, sonst das zuletzt gespielte. */
+function getTouchBarProfile() {
+    const open = currentPage === 'profiles' && document.querySelector('.main-category-tabs') ? currentProfile : null;
+    return profiles.find(p => p.id === open?.id)
+        || profiles.find(p => runningProfiles.has(p.id))
+        || [...profiles].sort((a, b) => new Date(b.last_played || 0) - new Date(a.last_played || 0))[0];
+}
+
+function updateTouchBar() {
+    if (!HAS_TOUCH_BAR) return;
+    const profile = getTouchBarProfile();
+    const state = { profile: profile?.name || '', running: !!profile && runningProfiles.has(profile.id), page: currentPage };
+    const key = JSON.stringify(state);
+    if (key === touchBarSent) return;
+    touchBarSent = key;
+    invoke('touch_bar_update', { state }).catch(e => debugLog('Touch Bar: ' + e, 'error'));
+}
+
+if (HAS_TOUCH_BAR) {
+    window.__TAURI__?.event?.listen('touch-bar', ({ payload }) => {
+        const [action, page] = payload.split(':');
+        if (action === 'page') {
+            navigateToPage(page);
+            return;
+        }
+        const profile = getTouchBarProfile();
+        if (!profile) return;
+        if (runningProfiles.has(profile.id)) stopProfile(profile.id);
+        else launchProfile(profile.id);
+    });
 }
 
 /** Stops a running Minecraft instance */
@@ -617,72 +654,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 function showToast(message, type = 'info', duration = 3000) {
     const toast = document.createElement('div');
     const icon = type === 'success' ? '<i class="bi bi-check-circle-fill"></i>' : type === 'error' ? '<i class="bi bi-x-circle-fill"></i>' : type === 'warning' ? '<i class="bi bi-exclamation-triangle-fill"></i>' : '<i class="bi bi-info-circle-fill"></i>';
-    const bgColor = type === 'success' ? '#4caf50' : type === 'error' ? '#f44336' : type === 'warning' ? '#ff9800' : 'var(--gold)';
 
-    toast.style.cssText = `
-        position: fixed;
-        bottom: 20px;
-        right: 20px;
-        background: ${bgColor};
-        color: white;
-        padding: 15px 20px;
-        border-radius: 8px;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        font-size: 14px;
-        z-index: 10000;
-        animation: slideIn 0.3s ease-out;
-        max-width: 400px;
-        word-wrap: break-word;
-    `;
-
-    toast.innerHTML = `
-        <span style="font-size: 20px;">${icon}</span>
-        <span>${message}</span>
-    `;
-
+    // Immer nur eine Meldung: neue lösen die alte ab, statt sie zu überdecken
+    document.querySelectorAll('.toast').forEach(dismissToast);
+    toast.className = `toast ${type}`;
+    toast.setAttribute('role', 'status');
+    toast.innerHTML = `${icon}<span></span>`;
+    toast.querySelector('span').textContent = message;
     document.body.appendChild(toast);
 
-    // Add animation CSS if not already present
-    if (!document.getElementById('toast-animations')) {
-        const style = document.createElement('style');
-        style.id = 'toast-animations';
-        style.textContent = `
-            @keyframes slideIn {
-                from {
-                    transform: translateX(400px);
-                    opacity: 0;
-                }
-                to {
-                    transform: translateX(0);
-                    opacity: 1;
-                }
-            }
-            @keyframes slideOut {
-                from {
-                    transform: translateX(0);
-                    opacity: 1;
-                }
-                to {
-                    transform: translateX(400px);
-                    opacity: 0;
-                }
-            }
-        `;
-        document.head.appendChild(style);
-    }
+    setTimeout(() => dismissToast(toast), duration);
+}
 
-    // Disappear after duration
-    setTimeout(() => {
-        toast.style.animation = 'slideOut 0.3s ease-in';
-        setTimeout(() => {
-            if (toast.parentElement) {
-                toast.remove();
-            }
-        }, 300);
-    }, duration);
+function dismissToast(toast) {
+    toast.classList.add('leaving');
+    setTimeout(() => toast.remove(), 200);
 }
 
 // ==================== FILTER COLLAPSE/EXPAND ====================
@@ -1032,6 +1018,7 @@ function switchPage(page, options = {}) {
     if (activePage) activePage.classList.remove('hidden');
 
     currentPage = page;
+    updateTouchBar();
 
     // When switching to the profiles page, load the overview (unless skipLoadProfiles is set)
     if (page === 'profiles') {
@@ -1232,6 +1219,12 @@ async function loadProfiles() {
     }
 }
 
+const PROFILE_CREATE_CARD = `
+    <div class="profile-card profile-card-create" onclick="openCreateProfileModal()">
+        <i class="bi bi-plus-lg"></i>
+        <span>Create Profile</span>
+    </div>`;
+
 function renderProfiles() {
     const grid = document.getElementById('profiles-grid');
     if (!grid) return;
@@ -1239,15 +1232,7 @@ function renderProfiles() {
 
     if (profiles.length === 0) {
         // If no profiles: only show the create card
-        grid.innerHTML = `
-            <div class="profile-card" onclick="openCreateProfileModal()" 
-                 style="cursor: pointer; background: var(--bg-light); border: 2px dashed var(--gold); display: flex; flex-direction: column; align-items: center; justify-content: center; transition: all 0.3s;"
-                 onmouseover="this.style.background='var(--bg-dark)'; this.style.transform='scale(1.02)';"
-                 onmouseout="this.style.background='var(--bg-light)'; this.style.transform='scale(1)';">
-                <div style="font-size: 64px; color: var(--gold); margin-bottom: 15px;">+</div>
-                <div style="color: var(--gold); font-weight: 600; font-size: 16px;">Create Profile</div>
-            </div>
-        `;
+        grid.innerHTML = PROFILE_CREATE_CARD;
         return;
     }
 
@@ -1274,11 +1259,13 @@ function renderProfiles() {
         return `
         <div class="profile-card" data-context-menu="profile" data-profile-id="${profile.id}"
              onclick="showProfileDetails('${profile.id}')"
-             oncontextmenu="showProfileContextMenu(event, '${profile.id}')">
-            <div class="profile-icon" style="font-size: 48px;">
+             oncontextmenu="openProfileMenu(event, '${profile.id}')">
+            <div class="profile-icon">
                 ${iconHTML}
+                <button type="button" class="profile-menu-btn" aria-haspopup="menu" aria-label="Menu"
+                        onclick="openProfileMenu(event, '${profile.id}')"><i class="bi bi-three-dots"></i></button>
             </div>
-            <div class="profile-name">${profile.name}</div>
+            <div class="profile-name" title="${escapeAttr(profile.name)}">${escapeHtml(profile.name)}</div>
             <div class="profile-info">${loaderDisplay} ${profile.minecraft_version}</div>
             <button class="btn" data-play-btn="${profile.id}"
                     onclick="event.stopPropagation(); launchProfile('${profile.id}')" 
@@ -1286,80 +1273,21 @@ function renderProfiles() {
         </div>
     `});
 
-    // Add the create card at the end
-    const createCard = `
-        <div class="profile-card" onclick="openCreateProfileModal()" 
-             style="cursor: pointer; background: var(--bg-light); border: 2px dashed var(--gold); display: flex; flex-direction: column; align-items: center; justify-content: center; transition: all 0.3s;"
-             onmouseover="this.style.background='var(--bg-dark)'; this.style.transform='scale(1.02)';"
-             onmouseout="this.style.background='var(--bg-light)'; this.style.transform='scale(1)';">
-            <div style="font-size: 64px; color: var(--gold); margin-bottom: 15px;">+</div>
-            <div style="color: var(--gold); font-weight: 600; font-size: 16px;">Create Profile</div>
-        </div>
-    `;
-
-    grid.innerHTML = profileCards.join('') + createCard;
+    grid.innerHTML = profileCards.join('') + PROFILE_CREATE_CARD;
     // Buttons werden immer als "Play" gerendert -> Zustand laufender Instanzen übernehmen
     updateAllPlayStopButtons();
 }
 
-// Profile context menu on right-click
-function showProfileContextMenu(event, profileId) {
+/** Menü eines Profils. Es hängt immer am ⋯-Knopf der Karte, egal wohin rechtsgeklickt wurde. */
+function openProfileMenu(event, profileId) {
     event.preventDefault();
     event.stopPropagation();
-
-    // Remove old context menu if present
-    const existingMenu = document.getElementById('profile-context-menu');
-    if (existingMenu) existingMenu.remove();
-
-    const profile = profiles.find(p => p.id === profileId);
-    if (!profile) return;
-
-    const menu = document.createElement('div');
-    menu.id = 'profile-context-menu';
-    menu.style.cssText = `
-        position: fixed;
-        top: ${event.clientY}px;
-        left: ${event.clientX}px;
-        background: var(--bg-dark);
-        border: 2px solid var(--gold);
-        border-radius: 8px;
-        padding: 5px 0;
-        z-index: 10000;
-        min-width: 150px;
-        box-shadow: 0 5px 20px rgba(0,0,0,0.5);
-    `;
-
-    menu.innerHTML = `
-        <div onclick="openProfileSettings('${profileId}')" 
-             style="padding: 10px 20px; cursor: pointer; color: var(--text-primary); display: flex; align-items: center; gap: 10px;"
-             onmouseover="this.style.background='var(--bg-light)'" 
-             onmouseout="this.style.background='transparent'">
-            <i class="bi bi-gear-fill"></i> Settings
-        </div>
-        <div onclick="openShareProfileModal('${profileId}')" 
-             style="padding: 10px 20px; cursor: pointer; color: var(--text-primary); display: flex; align-items: center; gap: 10px;"
-             onmouseover="this.style.background='var(--bg-light)'" 
-             onmouseout="this.style.background='transparent'">
-            <i class="bi bi-share-fill"></i> Share
-        </div>
-        <div onclick="deleteProfile('${profileId}')" 
-             style="padding: 10px 20px; cursor: pointer; color: #f44336; display: flex; align-items: center; gap: 10px;"
-             onmouseover="this.style.background='var(--bg-light)'" 
-             onmouseout="this.style.background='transparent'">
-            <i class="bi bi-trash"></i> Delete
-        </div>
-    `;
-
-    document.body.appendChild(menu);
-
-    // Close menu on click outside
-    const closeMenu = (e) => {
-        if (!menu.contains(e.target)) {
-            menu.remove();
-            document.removeEventListener('click', closeMenu);
-        }
-    };
-    setTimeout(() => document.addEventListener('click', closeMenu), 10);
+    const anchor = event.currentTarget.closest('.profile-card').querySelector('.profile-menu-btn');
+    Motion.openMenu(anchor, [
+        { label: 'Settings', icon: 'bi-gear', onSelect: () => openProfileSettings(profileId) },
+        { label: 'Share', icon: 'bi-share', onSelect: () => openShareProfileModal(profileId) },
+        { label: 'Delete', icon: 'bi-trash', danger: true, hold: 900, onSelect: () => deleteProfile(profileId) }
+    ]);
 }
 
 function sanitizeLionName(name) {
@@ -1495,9 +1423,9 @@ function showImportIssues(failures, warnings) {
 
     const modal = document.createElement('div');
     modal.id = 'import-issues-modal';
-    modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.82); display: flex; align-items: center; justify-content: center; z-index: 10002;';
+    modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 10002;';
     modal.innerHTML = `
-        <div style="background: var(--bg-dark); border: 2px solid var(--gold); border-radius: 12px; width: min(620px, 92vw); max-height: 80vh; display: flex; flex-direction: column; padding: 22px;" onclick="event.stopPropagation()">
+        <div style="background: var(--bg-dark); border: 0.5px solid var(--hairline); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.4); width: min(620px, 92vw); max-height: 80vh; display: flex; flex-direction: column; padding: 22px;" onclick="event.stopPropagation()">
             <h2 style="margin: 0 0 10px 0; color: var(--gold); font-size: 20px;"><i class="bi bi-exclamation-triangle"></i> Import notes</h2>
             <div style="overflow-y: auto; min-height: 0;">
                 ${failures.length ? `<div style="color: var(--text-primary); font-weight: 600;">Not installed (${failures.length})</div>${renderList(failures, '#f44336')}` : ''}
@@ -1525,7 +1453,6 @@ function formatImportReport(report) {
 }
 
 function openShareProfileModal(profileId) {
-    closeDynamicModal('profile-context-menu');
     closeDynamicModal('share-profile-modal');
 
     const profile = profiles.find(p => p.id === profileId);
@@ -1533,10 +1460,10 @@ function openShareProfileModal(profileId) {
 
     const modal = document.createElement('div');
     modal.id = 'share-profile-modal';
-    modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.82); display: flex; align-items: center; justify-content: center; z-index: 10000;';
+    modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 10000;';
 
     modal.innerHTML = `
-        <div style="background: var(--bg-dark); border: 2px solid var(--gold); border-radius: 12px; width: min(520px, 92vw); padding: 22px;" onclick="event.stopPropagation()">
+        <div style="background: var(--bg-dark); border: 0.5px solid var(--hairline); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.4); width: min(520px, 92vw); padding: 22px;" onclick="event.stopPropagation()">
             <h2 style="margin: 0 0 14px 0; color: var(--gold); font-size: 20px;"><i class="bi bi-share-fill"></i> Share Profile</h2>
             <p style="margin: 0 0 14px 0; color: var(--text-secondary); font-size: 13px;">Choose what goes into the <code>.lion</code> file.</p>
             <div id="share-profile-options" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; color: var(--text-primary);">
@@ -1915,9 +1842,9 @@ function openLionImportModal(payload) {
 
     const modal = document.createElement('div');
     modal.id = 'import-lion-modal';
-    modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.82); display: flex; align-items: center; justify-content: center; z-index: 10001;';
+    modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 10001;';
     modal.innerHTML = `
-        <div style="background: var(--bg-dark); border: 2px solid var(--gold); border-radius: 12px; width: min(560px, 92vw); padding: 22px;" onclick="event.stopPropagation()">
+        <div style="background: var(--bg-dark); border: 0.5px solid var(--hairline); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.4); width: min(560px, 92vw); padding: 22px;" onclick="event.stopPropagation()">
             <h2 style="margin: 0 0 10px 0; color: var(--gold); font-size: 20px;"><i class="bi bi-box-arrow-in-down"></i> Import .lion</h2>
             <p style="margin: 0 0 12px 0; color: var(--text-secondary); font-size: 13px;">${escapeHtml(payload?.profile?.name || 'Imported Profile')} - choose the sections to import.</p>
             <p style="margin: 0 0 12px 0; color: ${isNewerFormat ? '#ff9800' : 'var(--text-secondary)'}; font-size: 12px;">Format v${incomingVersion} (lokal: v${LION_SHARE_FORMAT_VERSION})${isOlderFormat ? ' - older format without exact versions: the latest compatible versions will be installed.' : ''}${isNewerFormat ? ' - newer than this launcher version.' : ''}</p>
@@ -2050,9 +1977,6 @@ async function initMemorySlider(currentMemory) {
 
 // Open profile settings as its own modal window
 async function openProfileSettings(profileId) {
-    const menu = document.getElementById('profile-context-menu');
-    if (menu) menu.remove();
-
     const profile = profiles.find(p => p.id === profileId);
     if (!profile) return;
 
@@ -2079,7 +2003,7 @@ async function openProfileSettings(profileId) {
     `;
 
     modal.innerHTML = `
-        <div style="background: var(--bg-dark); border: 2px solid var(--gold); border-radius: 12px; 
+        <div style="background: var(--bg-dark); border: 0.5px solid var(--hairline); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.4); 
                     width: 90%; max-width: 550px; max-height: 85vh; overflow: hidden; display: flex; flex-direction: column;">
             
             <!-- Header -->
@@ -2375,20 +2299,6 @@ async function clearProfileCache(profileId) {
         return;
     }
 
-    // Confirmation dialog
-    const confirmed = await showConfirmModal({
-        title: 'Clear cache',
-        message: 'Clear the cache of ',
-        highlight: profile.name,
-        suffix: '?',
-        details: 'This deletes temporary files and the shader cache. Your mods, worlds, and settings will be kept.',
-        confirmText: 'Clear cache',
-        icon: 'bi-eraser',
-        danger: false
-    });
-
-    if (!confirmed) return;
-
     showToast('Clearing cache...', 'info', 2000);
     debugLog('Clearing cache for profile: ' + profileId, 'info');
 
@@ -2407,12 +2317,6 @@ async function clearProfileCache(profileId) {
 async function toggleSettingsSync(profileId, enabled) {
     try {
         await invoke('toggle_settings_sync', { profileId, enabled });
-
-        // Update slider color
-        const slider = document.querySelector('.settings-sync-slider');
-        if (slider) {
-            slider.style.backgroundColor = enabled ? 'var(--gold)' : 'var(--bg-medium)';
-        }
 
         showToast(enabled ? 'Settings sync enabled' : 'Settings sync disabled', 'success', 2000);
         debugLog(`Settings sync ${enabled ? 'enabled' : 'disabled'} for profile ${profileId}`);
@@ -2604,60 +2508,18 @@ async function waitForMinecraftMenuReady(profileId, profileName) {
 }
 
 async function deleteProfile(profileId) {
-    closeDynamicModal('profile-context-menu');
     closeDynamicModal('share-profile-modal');
-
-    const confirmed = await showDeleteProfileConfirmModal(profileId);
-    if (!confirmed) {
-        return;
-    }
 
     try {
         const profileList = await invoke('delete_profile', { profileId });
         profiles = profileList.profiles || [];
-        closeDynamicModal('profile-context-menu');
-        closeDynamicModal('share-profile-modal');
+            closeDynamicModal('share-profile-modal');
         renderProfiles();
         showToast('Profile deleted.', 'success', 2200);
     } catch (error) {
         debugLog('Failed to delete profile: ' + error, 'error');
         showToast('Failed to delete profile: ' + error, 'error', 5000);
     }
-}
-
-function showDeleteProfileConfirmModal(profileId) {
-    return new Promise((resolve) => {
-        closeDynamicModal('delete-profile-confirm-modal');
-        const profile = profiles.find(p => p.id === profileId);
-        const profileName = profile ? profile.name : 'this profile';
-
-        const modal = document.createElement('div');
-        modal.id = 'delete-profile-confirm-modal';
-        modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.82); display: flex; align-items: center; justify-content: center; z-index: 10002;';
-        modal.innerHTML = `
-            <div style="background: var(--bg-dark); border: 2px solid #f44336; border-radius: 12px; width: min(430px, 90vw); padding: 20px;" onclick="event.stopPropagation()">
-                <h3 style="margin: 0 0 10px 0; color: #f44336; font-size: 20px;"><i class="bi bi-trash"></i> Delete profile?</h3>
-                <p style="margin: 0 0 16px 0; color: var(--text-secondary); font-size: 13px;">Do you really want to delete <strong style="color: var(--text-primary);">${escapeHtml(profileName)}</strong>?</p>
-                <div style="display: flex; justify-content: flex-end; gap: 10px;">
-                    <button class="btn btn-secondary" id="delete-profile-cancel-btn">Cancel</button>
-                    <button class="btn" id="delete-profile-confirm-btn" style="background:#f44336; color:#fff;">Yes I will</button>
-                </div>
-            </div>
-        `;
-
-        const cleanup = (result) => {
-            if (modal.parentElement) modal.remove();
-            resolve(result);
-        };
-
-        modal.addEventListener('click', () => cleanup(false));
-        document.body.appendChild(modal);
-
-        const cancelBtn = document.getElementById('delete-profile-cancel-btn');
-        const confirmBtn = document.getElementById('delete-profile-confirm-btn');
-        if (cancelBtn) cancelBtn.addEventListener('click', () => cleanup(false));
-        if (confirmBtn) confirmBtn.addEventListener('click', () => cleanup(true));
-    });
 }
 
 // Profile Details View
@@ -2720,47 +2582,12 @@ function showProfileDetails(profileId, view = {}) {
                 <!-- Hauptkategorien: mittig über dem Content-Kasten; ist das Fenster zu schmal,
                      schiebt die linke Spalte (Icon-Breite) sie gerade so weit nach rechts wie nötig -->
                 <div style="grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: minmax(252px, 1fr) auto minmax(0, 1fr);">
-                    <div style="grid-column: 2; background: var(--bg-medium); border-radius: 10px; padding: 8px; display: flex; gap: 8px;">
-                        <button class="main-category-tab active" data-maincategory="content" onclick="switchMainCategory('content')" 
-                                onmouseover="if(!this.classList.contains('active')) this.style.background='rgba(218, 165, 32, 0.1)'"
-                                onmouseout="if(!this.classList.contains('active')) this.style.background='transparent'"
-                                style="padding: 10px 24px; background: var(--gold); border: none; color: var(--bg-dark);
-                                       cursor: pointer; border-radius: 8px; font-weight: 600; font-size: 15px;
-                                       transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); white-space: nowrap; transform: scale(1);">
-                            Content
-                        </button>
-                        <button class="main-category-tab" data-maincategory="worlds" onclick="switchMainCategory('worlds')" 
-                                onmouseover="if(!this.classList.contains('active')) this.style.background='rgba(218, 165, 32, 0.1)'"
-                                onmouseout="if(!this.classList.contains('active')) this.style.background='transparent'"
-                                style="padding: 10px 24px; background: transparent; border: none; color: var(--text-secondary);
-                                       cursor: pointer; border-radius: 8px; font-weight: 600; font-size: 15px;
-                                       transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); white-space: nowrap; transform: scale(1);">
-                            Worlds
-                        </button>
-                        <button class="main-category-tab" data-maincategory="servers" onclick="switchMainCategory('servers')" 
-                                onmouseover="if(!this.classList.contains('active')) this.style.background='rgba(218, 165, 32, 0.1)'"
-                                onmouseout="if(!this.classList.contains('active')) this.style.background='transparent'"
-                                style="padding: 10px 24px; background: transparent; border: none; color: var(--text-secondary);
-                                       cursor: pointer; border-radius: 8px; font-weight: 600; font-size: 15px;
-                                       transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); white-space: nowrap; transform: scale(1);">
-                            Servers
-                        </button>
-                        <button class="main-category-tab" data-maincategory="share" onclick="switchMainCategory('share')"
-                                onmouseover="if(!this.classList.contains('active')) this.style.background='rgba(218, 165, 32, 0.1)'"
-                                onmouseout="if(!this.classList.contains('active')) this.style.background='transparent'"
-                                style="padding: 10px 24px; background: transparent; border: none; color: var(--text-secondary);
-                                       cursor: pointer; border-radius: 8px; font-weight: 600; font-size: 15px;
-                                       transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); white-space: nowrap; transform: scale(1);">
-                            Share
-                        </button>
-                        <button class="main-category-tab" data-maincategory="logs" onclick="switchMainCategory('logs')"
-                                onmouseover="if(!this.classList.contains('active')) this.style.background='rgba(218, 165, 32, 0.1)'"
-                                onmouseout="if(!this.classList.contains('active')) this.style.background='transparent'"
-                                style="padding: 10px 24px; background: transparent; border: none; color: var(--text-secondary);
-                                       cursor: pointer; border-radius: 8px; font-weight: 600; font-size: 15px;
-                                       transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); white-space: nowrap; transform: scale(1);">
-                            Logs
-                        </button>
+                    <div class="main-category-tabs" style="grid-column: 2;">
+                        <button class="main-category-tab active" data-maincategory="content" onclick="switchMainCategory('content')">Content</button>
+                        <button class="main-category-tab" data-maincategory="worlds" onclick="switchMainCategory('worlds')">Worlds</button>
+                        <button class="main-category-tab" data-maincategory="servers" onclick="switchMainCategory('servers')">Servers</button>
+                        <button class="main-category-tab" data-maincategory="share" onclick="switchMainCategory('share')">Share</button>
+                        <button class="main-category-tab" data-maincategory="logs" onclick="switchMainCategory('logs')">Logs</button>
                     </div>
                 </div>
             </div>
@@ -2794,73 +2621,49 @@ function switchMainCategory(categoryName) {
     debugLog('Switching to main category: ' + categoryName, 'info');
     patchCurrentNavLocation(e => e.type === 'profile' && e.profileId === currentProfile?.id, { mainCategory: categoryName });
 
-    // Update button styles mit Animation
     document.querySelectorAll('.main-category-tab').forEach(btn => {
-        if (btn.dataset.maincategory === categoryName) {
-            btn.style.background = 'var(--gold)';
-            btn.style.color = 'var(--bg-dark)';
-            btn.style.transform = 'scale(1.05)';
-            btn.classList.add('active');
-        } else {
-            btn.style.background = 'transparent';
-            btn.style.color = 'var(--text-secondary)';
-            btn.style.transform = 'scale(1)';
-            btn.classList.remove('active');
-        }
+        btn.classList.toggle('active', btn.dataset.maincategory === categoryName);
     });
 
-    // Fade-Out Animation für Content
     const content = document.getElementById('main-category-content');
     if (content && currentProfile) {
-        // Fade out
-        content.style.opacity = '0';
-        content.style.transform = 'translateY(-10px)';
-        content.style.transition = 'opacity 0.2s ease-out, transform 0.2s ease-out';
+        content.innerHTML = renderMainCategoryContent(categoryName, currentProfile);
+        Motion.enter(content);
 
-        // Nach Fade-Out: Content wechseln und Fade-In
-        setTimeout(() => {
-            content.innerHTML = renderMainCategoryContent(categoryName, currentProfile);
-
-            // Fade in
-            content.style.opacity = '1';
-            content.style.transform = 'translateY(0)';
-            content.style.transition = 'opacity 0.3s ease-in, transform 0.3s ease-in';
-
-            // Lade kategorie-spezifische Daten
-            if (categoryName === 'content') {
-                loadInstalledMods(currentProfile.id);
-                startModsWatcher(currentProfile.id);
-                stopLogsAutoRefresh();
-                stopLiveLog();
-            } else if (categoryName === 'worlds') {
-                loadWorlds(currentProfile.id);
-                stopLogsAutoRefresh();
-                stopLiveLog();
-                stopModsWatcher();
-            } else if (categoryName === 'servers') {
-                loadServers(currentProfile.id);
-                stopLogsAutoRefresh();
-                stopLiveLog();
-                stopModsWatcher();
-            } else if (categoryName === 'share') {
-                loadShareTab(currentProfile.id);
-                stopLogsAutoRefresh();
-                stopLiveLog();
-                stopModsWatcher();
-            } else if (categoryName === 'logs') {
-                stopModsWatcher();
-                currentLogType = 'latest';
-                setTimeout(() => {
-                    loadLogs(currentProfile.id);
-                    populateLogSourceDropdown(currentProfile.id);
-                }, 80);
-            } else {
-                stopLogsAutoRefresh();
-                stopLiveLog();
-                stopModsWatcher();
-            }
-            updateProfileScrollableBoxes();
-        }, 200);
+        // Lade kategorie-spezifische Daten
+        if (categoryName === 'content') {
+            loadInstalledMods(currentProfile.id);
+            startModsWatcher(currentProfile.id);
+            stopLogsAutoRefresh();
+            stopLiveLog();
+        } else if (categoryName === 'worlds') {
+            loadWorlds(currentProfile.id);
+            stopLogsAutoRefresh();
+            stopLiveLog();
+            stopModsWatcher();
+        } else if (categoryName === 'servers') {
+            loadServers(currentProfile.id);
+            stopLogsAutoRefresh();
+            stopLiveLog();
+            stopModsWatcher();
+        } else if (categoryName === 'share') {
+            loadShareTab(currentProfile.id);
+            stopLogsAutoRefresh();
+            stopLiveLog();
+            stopModsWatcher();
+        } else if (categoryName === 'logs') {
+            stopModsWatcher();
+            currentLogType = 'latest';
+            setTimeout(() => {
+                loadLogs(currentProfile.id);
+                populateLogSourceDropdown(currentProfile.id);
+            }, 80);
+        } else {
+            stopLogsAutoRefresh();
+            stopLiveLog();
+            stopModsWatcher();
+        }
+        updateProfileScrollableBoxes();
     }
 }
 
@@ -2870,29 +2673,14 @@ function renderMainCategoryContent(categoryName, profile) {
             return `
                 <!-- Content Tab Navigation (Mods, ResourcePacks, ShaderPacks) - kleiner -->
                 <div style="display: flex; gap: 8px; margin-bottom: 20px;">
-                    <button class="content-sub-tab active" data-subtab="mods" onclick="switchContentSubTab('mods')" 
-                            style="padding: 6px 14px; background: var(--bg-medium); border: 2px solid var(--gold); color: var(--text-primary); 
-                                   cursor: pointer; border-radius: 6px; font-weight: 500; font-size: 12px; transition: all 0.2s;">
-                        <i class="bi bi-puzzle"></i> Mods
-                    </button>
-                    <button class="content-sub-tab" data-subtab="resourcepacks" onclick="switchContentSubTab('resourcepacks')" 
-                            style="padding: 6px 14px; background: var(--bg-medium); border: 2px solid var(--bg-light); color: var(--text-secondary); 
-                                   cursor: pointer; border-radius: 6px; font-weight: 500; font-size: 12px; transition: all 0.2s;">
-                        <i class="bi bi-palette"></i> Resource Packs
-                    </button>
-                    <button class="content-sub-tab" data-subtab="shaderpacks" onclick="switchContentSubTab('shaderpacks')" 
-                            style="padding: 6px 14px; background: var(--bg-medium); border: 2px solid var(--bg-light); color: var(--text-secondary); 
-                                   cursor: pointer; border-radius: 6px; font-weight: 500; font-size: 12px; transition: all 0.2s;">
-                        <i class="bi bi-stars"></i> Shader Packs
-                    </button>
+                    <div class="segmented">
+                        <button class="content-sub-tab active" data-subtab="mods" onclick="switchContentSubTab('mods')"><i class="bi bi-puzzle"></i> Mods</button>
+                        <button class="content-sub-tab" data-subtab="resourcepacks" onclick="switchContentSubTab('resourcepacks')"><i class="bi bi-palette"></i> Resource Packs</button>
+                        <button class="content-sub-tab" data-subtab="shaderpacks" onclick="switchContentSubTab('shaderpacks')"><i class="bi bi-stars"></i> Shader Packs</button>
+                    </div>
                     <div style="flex: 1;"></div>
-                    <button onclick="openContentBrowser('${profile.id}')" 
-                            style="padding: 6px 16px; font-size: 12px; background: var(--bg-light); color: var(--gold); 
-                                   border: 2px solid var(--gold); border-radius: 6px; cursor: pointer; font-weight: 600;
-                                   transition: all 0.2s ease;"
-                            onmouseover="this.style.background='var(--gold)'; this.style.color='var(--bg-dark)';"
-                            onmouseout="this.style.background='var(--bg-light)'; this.style.color='var(--gold)';">
-                        + Add Content
+                    <button class="btn" onclick="openContentBrowser('${profile.id}')" style="padding: 7px 14px; font-size: 12.5px;">
+                        <i class="bi bi-plus-lg"></i> Add Content
                     </button>
                 </div>
                 
@@ -2934,23 +2722,15 @@ function switchContentSubTab(subtabName) {
     currentProfileSubTab = subtabName;
     patchCurrentNavLocation(e => e.type === 'profile' && e.profileId === currentProfile?.id, { subTab: subtabName });
 
-    // Update button styles
     document.querySelectorAll('.content-sub-tab').forEach(btn => {
-        if (btn.dataset.subtab === subtabName) {
-            btn.style.borderColor = 'var(--gold)';
-            btn.style.color = 'var(--text-primary)';
-            btn.classList.add('active');
-        } else {
-            btn.style.borderColor = 'var(--bg-light)';
-            btn.style.color = 'var(--text-secondary)';
-            btn.classList.remove('active');
-        }
+        btn.classList.toggle('active', btn.dataset.subtab === subtabName);
     });
 
     // Update content
     const content = document.getElementById('content-sub-tab-content');
     if (content && currentProfile) {
         content.innerHTML = renderContentSubTab(subtabName, currentProfile);
+        Motion.enter(content);
 
         // Lade Tab-spezifische Daten
         if (subtabName === 'mods') {
@@ -3092,7 +2872,7 @@ function renderProfileTabContent(tabName, profile) {
                     <button class="btn btn-secondary" onclick="bulkDeactivateMods('${profile.id}')" style="padding: 6px 12px; font-size: 11px;">
                         <i class="bi bi-pause-circle"></i> Deaktivieren
                     </button>
-                    <button class="btn btn-secondary" onclick="bulkDeleteMods('${profile.id}')" style="padding: 6px 12px; font-size: 11px; color: #f44336;">
+                    <button class="btn btn-secondary" data-hold="900" onclick="bulkDeleteMods('${profile.id}')" style="padding: 6px 12px; font-size: 11px; color: #f44336;">
                         <i class="bi bi-trash"></i> Delete
                     </button>
                 </div>
@@ -4117,7 +3897,7 @@ function renderInstalledModsList(mods, profileId) {
                     title: sharedOwner ? `Gehört zur geteilten Instanz von ${sharedOwner}` : (mod.disabled ? 'Aktivieren' : 'Deaktivieren'),
                     onChange: `toggleMod('${escapeAttr(profileId)}', '${jsFile}', ${mod.disabled})`
                 })}
-                <button class="btn btn-secondary content-action-btn content-action-delete" onclick="event.stopPropagation(); deleteMod('${escapeAttr(profileId)}', '${jsFile}')"
+                <button class="btn btn-secondary content-action-btn content-action-delete" data-hold="500" onclick="event.stopPropagation(); deleteMod('${escapeAttr(profileId)}', '${jsFile}')"
                         ${sharedOwner ? `disabled title="${lockTitle}"` : 'title="Löschen"'}>
                     ×
                 </button>
@@ -4644,8 +4424,8 @@ async function checkForModUpdates(profileId) {
 
     // Zeige Loading-Modal
     const modalHTML = `
-        <div id="update-check-modal" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; z-index: 10000;">
-            <div style="background: var(--bg-dark); border: 2px solid var(--gold); border-radius: 10px; padding: 30px; text-align: center; min-width: 300px;">
+        <div id="update-check-modal" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 10000;">
+            <div style="background: var(--bg-dark); border: 0.5px solid var(--hairline); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.4); padding: 30px; text-align: center; min-width: 300px;">
                 <div class="spinner" style="margin: 0 auto 20px;"></div>
                 <h3 style="color: var(--gold); margin: 0 0 10px 0;">Suche nach Updates...</h3>
                 <p style="color: var(--text-secondary); margin: 0;">Prüfe Mods auf Modrinth</p>
@@ -4712,8 +4492,8 @@ async function checkForModUpdates(profileId) {
 
         // Zeige Updates mit Vorauswahl
         const updateModalHTML = `
-            <div id="updates-modal" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; z-index: 10000;" onclick="if(event.target === this) this.remove()">
-                <div style="background: var(--bg-dark); border: 2px solid var(--gold); border-radius: 10px; padding: 25px; width: min(760px, 94vw); max-height: 80vh; overflow-y: auto;" onclick="event.stopPropagation()">
+            <div id="updates-modal" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 10000;" onclick="if(event.target === this) this.remove()">
+                <div style="background: var(--bg-dark); border: 0.5px solid var(--hairline); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.4); padding: 25px; width: min(760px, 94vw); max-height: 80vh; overflow-y: auto;" onclick="event.stopPropagation()">
                     <h3 style="color: var(--gold); margin: 0 0 6px 0;">↻ Mod-Updates</h3>
                     <p style="color: var(--text-secondary); font-size: 12px; margin: 0 0 16px 0;">
                         Minecraft ${escapeHtml(mcVersion)} · ${escapeHtml(loaderLabel)} — ${summary}
@@ -4870,6 +4650,7 @@ function applySelectedModUpdates() {
 }
 
 async function toggleMod(profileId, filename, isCurrentlyDisabled) {
+    const settled = Motion.toggleSettled();
     debugLog('Toggling mod: ' + filename + ' (currently disabled: ' + isCurrentlyDisabled + ')', 'info');
 
     try {
@@ -4880,6 +4661,7 @@ async function toggleMod(profileId, filename, isCurrentlyDisabled) {
         });
 
         debugLog('Mod toggled successfully', 'success');
+        await settled;
         invalidateProfileContentCaches(profileId);
         loadInstalledMods(profileId, { force: true });
 
@@ -5058,7 +4840,7 @@ function renderInstalledResourcePacks(packs, profileId) {
                         ${pack.is_folder ? '<i class="bi bi-folder"></i> Ordner' : '· ' + sizeStr}
                     </div>
                 </div>
-                <button class="btn btn-secondary content-action-btn content-action-delete" onclick="deleteResourcePack('${profileId}', '${pack.name.replace(/'/g, "\\'")}')"
+                <button class="btn btn-secondary content-action-btn content-action-delete" data-hold="500" onclick="deleteResourcePack('${profileId}', '${pack.name.replace(/'/g, "\\'")}')"
                         title="Löschen">
                     <i class="bi bi-trash"></i>
                 </button>
@@ -5223,7 +5005,7 @@ function renderInstalledShaderPacks(packs, profileId) {
                         ${pack.is_folder ? '<i class="bi bi-folder"></i> Ordner' : '· ' + sizeStr}
                     </div>
                 </div>
-                <button class="btn btn-secondary content-action-btn content-action-delete" onclick="deleteShaderPack('${profileId}', '${pack.name.replace(/'/g, "\\'")}')"
+                <button class="btn btn-secondary content-action-btn content-action-delete" data-hold="500" onclick="deleteShaderPack('${profileId}', '${pack.name.replace(/'/g, "\\'")}')"
                         title="Löschen">
                     <i class="bi bi-trash"></i>
                 </button>
@@ -5439,7 +5221,7 @@ async function loadServers(profileId) {
                                 style="padding: 8px 16px; font-size: 12px; border-radius: 6px;">
                             <i class="bi bi-play-fill"></i> Join
                         </button>
-                        <button class="btn btn-secondary" onclick="removeServer('${profileId}', '${escapedIp}', '${escapedName}')" 
+                        <button class="btn btn-secondary" data-hold="650" onclick="removeServer('${profileId}', '${escapedIp}', '${escapedName}')" 
                                 style="padding: 6px 10px; font-size: 11px; border-radius: 6px; color: #f44336;" title="Server entfernen">
                             <i class="bi bi-trash"></i>
                         </button>
@@ -5518,15 +5300,6 @@ async function submitAddServer(profileId) {
 }
 
 async function removeServer(profileId, serverIp, serverName) {
-    const confirmed = await showConfirmModal({
-        title: 'Server entfernen',
-        message: 'Server ',
-        highlight: `${serverName} (${serverIp})`,
-        suffix: ' wirklich entfernen?',
-        confirmText: 'Entfernen'
-    });
-    if (!confirmed) return;
-
     try {
         await invoke('remove_server', { profileId, ip: serverIp });
         showToast(`Server "${serverName}" entfernt`, 'success', 3000);
@@ -5595,9 +5368,9 @@ function showPromptModal({ title, message = '', defaultValue = '', confirmText =
 
         const modal = document.createElement('div');
         modal.id = 'lion-prompt-modal';
-        modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.82); display: flex; align-items: center; justify-content: center; z-index: 10002;';
+        modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 10002;';
         modal.innerHTML = `
-            <div style="background: var(--bg-dark); border: 2px solid var(--gold); border-radius: 12px; width: min(450px, 90vw); padding: 20px;" onclick="event.stopPropagation()">
+            <div style="background: var(--bg-dark); border: 0.5px solid var(--hairline); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.4); width: min(450px, 90vw); padding: 20px;" onclick="event.stopPropagation()">
                 <h3 style="margin: 0 0 10px 0; color: var(--gold); font-size: 20px;"><i class="bi ${icon}"></i> <span data-prompt-title></span></h3>
                 <p data-prompt-message style="margin: 0 0 10px 0; color: var(--text-secondary); font-size: 13px; line-height: 1.5;"></p>
                 <input type="text" data-prompt-input
@@ -5644,9 +5417,9 @@ function showConfirmModal({ title, message, highlight = '', suffix = '?', detail
 
         const modal = document.createElement('div');
         modal.id = 'lion-confirm-modal';
-        modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.82); display: flex; align-items: center; justify-content: center; z-index: 10002;';
+        modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 10002;';
         modal.innerHTML = `
-            <div style="background: var(--bg-dark); border: 2px solid ${color}; border-radius: 12px; width: min(450px, 90vw); padding: 20px;" onclick="event.stopPropagation()">
+            <div style="background: var(--bg-dark); border: 0.5px solid var(--hairline); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.4); width: min(450px, 90vw); padding: 20px;" onclick="event.stopPropagation()">
                 <h3 style="margin: 0 0 10px 0; color: ${color}; font-size: 20px;"><i class="bi ${icon}"></i> <span data-confirm-title></span></h3>
                 <p style="margin: 0 0 ${details ? '8px' : '16px'} 0; color: var(--text-secondary); font-size: 13px; line-height: 1.5;">
                     <span data-confirm-message></span>
@@ -6082,7 +5855,7 @@ function openServerProfileDetails(serverId, initialTab = 'console') {
                             <i class="bi bi-play-fill"></i> Start
                         </button>
                         <button class="btn btn-secondary" onclick="restartServerProfile('${safeId}')"><i class="bi bi-arrow-clockwise"></i> Restart</button>
-                        <button class="btn btn-secondary" onclick="killServerProfile('${safeId}')"><i class="bi bi-lightning-charge"></i> Kill</button>
+                        <button class="btn btn-secondary" data-hold="650" onclick="killServerProfile('${safeId}')"><i class="bi bi-lightning-charge"></i> Kill</button>
                     </div>
                 </div>
             </div>
@@ -6751,13 +6524,6 @@ async function restartServerProfile(serverId) {
 }
 
 async function killServerProfile(serverId) {
-    const confirmed = await showConfirmModal({
-        title: 'Server killen?',
-        message: 'Möchtest du den Server-Prozess wirklich sofort beenden? Nicht gespeicherte Weltdaten gehen dabei verloren.',
-        confirmText: 'Kill',
-        icon: 'bi-lightning-charge',
-    });
-    if (!confirmed) return;
     try {
         await invoke('kill_server_profile', { serverId });
         showToast('Server-Prozess wurde gekillt', 'info', 2200);
@@ -6841,7 +6607,7 @@ function renderServerContentTab(server) {
                 <button class="btn btn-secondary" onclick="bulkToggleServerContent('${safeId}', false)" style="padding: 6px 12px; font-size: 11px;">
                     <i class="bi bi-pause-circle"></i> Deaktivieren
                 </button>
-                <button class="btn btn-secondary" onclick="bulkDeleteServerContent('${safeId}')" style="padding: 6px 12px; font-size: 11px; color: #f44336;">
+                <button class="btn btn-secondary" data-hold="900" onclick="bulkDeleteServerContent('${safeId}')" style="padding: 6px 12px; font-size: 11px; color: #f44336;">
                     <i class="bi bi-trash"></i> Delete
                 </button>
             </div>
@@ -6986,7 +6752,7 @@ function renderServerInstalledContent(items, serverId, isFiltered = false) {
                         title: item.disabled ? 'Aktivieren' : 'Deaktivieren',
                         onChange: `toggleServerContentItem('${safeId}', '${jsFile}', ${item.disabled})`
                     })}
-                    <button class="btn btn-secondary content-action-btn content-action-delete" onclick="event.stopPropagation(); deleteServerContentItem('${safeId}', '${jsFile}')"
+                    <button class="btn btn-secondary content-action-btn content-action-delete" data-hold="500" onclick="event.stopPropagation(); deleteServerContentItem('${safeId}', '${jsFile}')"
                             title="Löschen">
                         <i class="bi bi-trash"></i>
                     </button>
@@ -7024,9 +6790,11 @@ function updateServerContentBulkBar() {
 }
 
 async function toggleServerContentItem(serverId, filename, isDisabled) {
+    const settled = Motion.toggleSettled();
     try {
         await invoke('toggle_server_content', { serverId, filenames: [filename], enable: isDisabled });
         showToast(isDisabled ? 'Aktiviert' : 'Deaktiviert', 'success', 1800);
+        await settled;
         await loadServerInstalledContent(serverId);
     } catch (error) {
         showToast('Umschalten fehlgeschlagen: ' + error, 'error', 3500);
@@ -7034,15 +6802,6 @@ async function toggleServerContentItem(serverId, filename, isDisabled) {
 }
 
 async function deleteServerContentItem(serverId, filename) {
-    const item = serverInstalledContentCache.find(i => i.filename === filename);
-    const confirmed = await showConfirmModal({
-        title: 'Löschen?',
-        message: 'Möchtest du ',
-        highlight: item?.name || filename,
-        suffix: ' wirklich löschen?',
-        details: 'Die Datei wird aus dem Server-Ordner entfernt.',
-    });
-    if (!confirmed) return;
     try {
         await invoke('delete_server_content', { serverId, filenames: [filename] });
         showToast(`${filename} gelöscht`, 'success', 2200);
@@ -7073,14 +6832,6 @@ async function bulkDeleteServerContent(serverId) {
         return;
     }
     const count = selectedServerContent.size;
-    const confirmed = await showConfirmModal({
-        title: 'Löschen?',
-        message: 'Möchtest du ',
-        highlight: `${count} ausgewählte Dateien`,
-        suffix: ' wirklich löschen?',
-        details: 'Die Dateien werden aus dem Server-Ordner entfernt.',
-    });
-    if (!confirmed) return;
     try {
         await invoke('delete_server_content', { serverId, filenames: Array.from(selectedServerContent) });
         showToast(`${count} gelöscht`, 'success', 2500);
@@ -7473,8 +7224,8 @@ async function loadServerBackups(serverId) {
                         </div>
                     </div>
                     <div style="display:flex; gap:6px; flex-shrink:0;">
-                        <button class="btn btn-secondary" data-backup-action style="padding:6px 12px; font-size:12px;" onclick="restoreServerBackup('${safeId}', '${name}')"><i class="bi bi-arrow-counterclockwise"></i> Wiederherstellen</button>
-                        <button class="btn btn-secondary" data-backup-action style="padding:6px 10px; font-size:12px; color:#f44336;" onclick="deleteServerBackup('${safeId}', '${name}')" title="Löschen"><i class="bi bi-trash"></i></button>
+                        <button class="btn btn-secondary" data-backup-action style="padding:6px 12px; font-size:12px;" data-hold="900" onclick="restoreServerBackup('${safeId}', '${name}')" title="Ersetzt die aktuellen Dateien durch den Stand des Backups"><i class="bi bi-arrow-counterclockwise"></i> Wiederherstellen</button>
+                        <button class="btn btn-secondary" data-backup-action style="padding:6px 10px; font-size:12px; color:#f44336;" data-hold="650" onclick="deleteServerBackup('${safeId}', '${name}')" title="Löschen"><i class="bi bi-trash"></i></button>
                     </div>
                 </div>
             `;
@@ -7512,21 +7263,6 @@ async function createServerBackup(serverId, worldsOnly) {
 
 async function restoreServerBackup(serverId, fileName) {
     if (serverBackupBusy) return;
-    const worlds = fileName.toLowerCase().endsWith('-worlds.zip');
-    const warning = worlds
-        ? 'Die im Backup enthaltenen Welten werden durch den Stand des Backups ersetzt.'
-        : 'Alle Serverdateien (außer Backups) werden durch den Stand des Backups ersetzt.';
-    const confirmed = await showConfirmModal({
-        title: 'Backup wiederherstellen?',
-        message: 'Möchtest du das Backup ',
-        highlight: fileName,
-        suffix: ' wirklich wiederherstellen?',
-        details: warning,
-        confirmText: 'Wiederherstellen',
-        icon: 'bi-arrow-counterclockwise',
-    });
-    if (!confirmed) return;
-
     setServerBackupBusy(true, 'Backup wird wiederhergestellt...');
     try {
         await invoke('restore_server_backup', { serverId, fileName });
@@ -7540,13 +7276,6 @@ async function restoreServerBackup(serverId, fileName) {
 }
 
 async function deleteServerBackup(serverId, fileName) {
-    const confirmed = await showConfirmModal({
-        title: 'Backup löschen?',
-        message: 'Möchtest du das Backup ',
-        highlight: fileName,
-        suffix: ' endgültig löschen?',
-    });
-    if (!confirmed) return;
     try {
         await invoke('delete_server_backup', { serverId, fileName });
         showToast('Backup gelöscht', 'success', 2000);
@@ -7678,7 +7407,7 @@ async function loadServerSettings(serverId) {
             <div style="margin-top:18px; background:rgba(180, 34, 34, 0.14); border:1px solid #a11f1f; border-radius:10px; padding:12px;">
                 <div style="color:#ff8e8e; font-weight:700; margin-bottom:6px;">Danger Zone</div>
                 <div style="font-size:12px; color:#ffb2b2; margin-bottom:10px;">Serverprofil und alle Dateien werden dauerhaft geloescht.</div>
-                <button class="btn" style="background:#b71c1c; color:#fff;" onclick="deleteServerProfile('${serverId}')">
+                <button class="btn" style="background:#b71c1c; color:#fff;" data-hold="1200" onclick="deleteServerProfile('${serverId}')">
                     <i class="bi bi-trash"></i> Delete Server
                 </button>
             </div>
@@ -7807,7 +7536,7 @@ async function loadServerFiles(serverId, relativePath = '') {
                     <div style="display:flex; gap:6px;">
                         ${canEdit ? `<button class="btn btn-secondary" style="padding:6px 10px;" onclick="openServerFileEditor('${serverId}', '${escapedPath}')"><i class='bi bi-pencil-square'></i></button>` : ''}
                         <button class="btn btn-secondary" style="padding:6px 10px;" onclick="promptMoveServerPath('${serverId}', '${escapedPath}')"><i class="bi bi-arrows-move"></i></button>
-                        <button class="btn btn-secondary" style="padding:6px 10px; color:#f44336;" onclick="deleteServerPathEntry('${serverId}', '${escapedPath}', ${entry.is_dir})"><i class="bi bi-trash"></i></button>
+                        <button class="btn btn-secondary" style="padding:6px 10px; color:#f44336;" data-hold="650" onclick="deleteServerPathEntry('${serverId}', '${escapedPath}', ${entry.is_dir})"><i class="bi bi-trash"></i></button>
                     </div>
                 </div>
             `;
@@ -7884,15 +7613,6 @@ async function saveServerFileEditor(serverId) {
 }
 
 async function deleteServerPathEntry(serverId, relativePath, isDir) {
-    const confirmed = await showConfirmModal({
-        title: isDir ? 'Ordner löschen?' : 'Datei löschen?',
-        message: `Möchtest du ${isDir ? 'den Ordner' : 'die Datei'} `,
-        highlight: relativePath,
-        suffix: ' wirklich löschen?',
-        details: isDir ? 'Der komplette Inhalt des Ordners wird ebenfalls gelöscht.' : '',
-    });
-    if (!confirmed) return;
-
     try {
         await invoke('delete_server_path', { serverId, relativePath });
         if (currentServerEditedFile === relativePath) {
@@ -7962,14 +7682,6 @@ async function openServerFolder(serverId, subfolder = null) {
 }
 
 async function deleteServerProfile(serverId) {
-    const server = serverProfiles.find(s => s.id === serverId);
-    const confirmed = await showConfirmModal({
-        title: 'Delete server?',
-        message: 'Do you really want to delete ',
-        highlight: server ? server.name : 'this server',
-        details: 'All server files including worlds, plugins/mods and backups will be removed permanently.',
-    });
-    if (!confirmed) return;
     try {
         clearServerHubIntervals();
         await invoke('delete_server_profile', { serverId });
@@ -9539,11 +9251,11 @@ async function installModpack(packId) {
     modal.id = modalId;
     modal.style.cssText = `
         position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-        background: rgba(0,0,0,0.85); display: flex; align-items: center;
+        background: rgba(0,0,0,0.55); display: flex; align-items: center;
         justify-content: center; z-index: 10000;
     `;
     modal.innerHTML = `
-        <div style="background: var(--bg-dark); border: 2px solid var(--gold); border-radius: 12px;
+        <div style="background: var(--bg-dark); border: 0.5px solid var(--hairline); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.4);
                     padding: 40px; text-align: center; min-width: 420px; max-width: 520px;">
             <div style="font-size: 48px; margin-bottom: 20px;"><i class="bi bi-collection"></i></div>
             <h2 style="color: var(--gold); margin: 0 0 10px 0;">Modpack installieren</h2>
@@ -10212,8 +9924,8 @@ async function installMod(modId, source) {
 function showProfileSelectDialog() {
     return new Promise((resolve) => {
         const modalHTML = `
-            <div id="profile-select-modal" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.85); display: flex; align-items: center; justify-content: center; z-index: 10000;">
-                <div style="background: var(--bg-dark); border: 2px solid var(--gold); border-radius: 12px; padding: 25px; max-width: 450px; width: 90%;">
+            <div id="profile-select-modal" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 10000;">
+                <div style="background: var(--bg-dark); border: 0.5px solid var(--hairline); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.4); padding: 25px; max-width: 450px; width: 90%;">
                     <h2 style="color: var(--gold); margin: 0 0 20px 0; text-align: center;"><i class="bi bi-person-circle"></i> Profil auswählen</h2>
                     <p style="color: var(--text-secondary); text-align: center; margin-bottom: 20px;">
                         Wähle ein Profil für die Mod-Installation:
@@ -10572,7 +10284,7 @@ async function updateAccountsList() {
                     <strong>${escapeHtml(activeAccount.username)}</strong>
                     <span>${accountType(activeAccount)}</span>
                 </div>
-                <button type="button" class="btn btn-secondary settings-btn-small" onclick="logoutAccount('${escapeAttr(activeAccount.uuid)}')">
+                <button type="button" class="btn btn-secondary settings-btn-small" data-hold="650" onclick="logoutAccount('${escapeAttr(activeAccount.uuid)}')">
                     <i class="bi bi-box-arrow-right"></i> Abmelden
                 </button>
             `;
@@ -10599,7 +10311,7 @@ async function updateAccountsList() {
                                 <span>${accountType(acc)}</span>
                             </div>
                             <button type="button" class="btn btn-secondary settings-btn-small" onclick="switchAccount('${escapeAttr(acc.uuid)}')">Wechseln</button>
-                            <button type="button" class="settings-icon-btn danger" onclick="logoutAccount('${escapeAttr(acc.uuid)}')" title="Account entfernen" aria-label="Account entfernen">
+                            <button type="button" class="settings-icon-btn danger" data-hold="650" onclick="logoutAccount('${escapeAttr(acc.uuid)}')" title="Account entfernen" aria-label="Account entfernen">
                                 <i class="bi bi-x-lg"></i>
                             </button>
                         </div>
@@ -10623,8 +10335,8 @@ async function startMicrosoftLogin() {
 
         // Zeige Modal mit Code
         const modalHTML = `
-            <div id="microsoft-login-modal" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.9); display: flex; align-items: center; justify-content: center; z-index: 10000;">
-                <div style="background: var(--bg-dark); border: 2px solid var(--gold); border-radius: 10px; padding: 30px; min-width: 450px; max-width: 500px; text-align: center;">
+            <div id="microsoft-login-modal" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 10000;">
+                <div style="background: var(--bg-dark); border: 0.5px solid var(--hairline); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.4); padding: 30px; min-width: 450px; max-width: 500px; text-align: center;">
                     <h3 style="color: var(--gold); margin: 0 0 25px 0;"><i class="bi bi-shield-lock"></i> Microsoft Login</h3>
                     
                     <div style="background: var(--bg-light); border-radius: 8px; padding: 20px; margin-bottom: 25px;">
@@ -10720,8 +10432,8 @@ function cancelMicrosoftLogin() {
 
 function showOfflineAccountModal() {
     const modalHTML = `
-        <div id="offline-account-modal" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; z-index: 10000;" onclick="if(event.target === this) this.remove()">
-            <div style="background: var(--bg-dark); border: 2px solid var(--gold); border-radius: 10px; padding: 30px; min-width: 400px;" onclick="event.stopPropagation()">
+        <div id="offline-account-modal" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 10000;" onclick="if(event.target === this) this.remove()">
+            <div style="background: var(--bg-dark); border: 0.5px solid var(--hairline); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.4); padding: 30px; min-width: 400px;" onclick="event.stopPropagation()">
                 <h3 style="color: var(--gold); margin: 0 0 20px 0;"><i class="bi bi-person"></i> Offline Account erstellen</h3>
                 <div style="margin-bottom: 20px;">
                     <label style="display: block; margin-bottom: 8px; color: var(--text-secondary);">Spielername</label>
@@ -10783,14 +10495,6 @@ async function switchAccount(uuid) {
 }
 
 async function logoutAccount(uuid) {
-    const confirmed = await showConfirmModal({
-        title: 'Abmelden',
-        message: 'Möchtest du diesen Account wirklich abmelden',
-        confirmText: 'Abmelden',
-        icon: 'bi-box-arrow-right'
-    });
-    if (!confirmed) return;
-
     try {
         await invoke('remove_account', { uuid });
 
@@ -11436,7 +11140,7 @@ function renderSavedSkins() {
             </div>
             ${hasMsAccount ? `<button class="skin-action-btn" onclick="event.stopPropagation(); quickApplySavedSkin(${index})"
                 title="Skin equippen">✨</button>` : ''}
-            <button class="skin-action-btn skin-delete-btn" onclick="event.stopPropagation(); removeSavedSkin(${index})"
+            <button class="skin-action-btn skin-delete-btn" data-hold="500" onclick="event.stopPropagation(); removeSavedSkin(${index})"
                 title="Aus Gespeichert entfernen" style="top: -4px; left: -4px; right: auto;">🗑</button>
         </div>`).join('');
 }
@@ -13680,7 +13384,7 @@ function friendRow(friend) {
                 </div>
                 <div class="friends-row-actions">
                     ${incoming ? `<button class="friends-icon-btn accept" onclick="acceptFriend('${id}')" title="Annehmen" aria-label="Annehmen"><i class="bi bi-check-lg"></i></button>` : ''}
-                    <button class="friends-icon-btn" onclick="removeFriend('${id}', true)" title="${incoming ? 'Ablehnen' : 'Anfrage zurückziehen'}" aria-label="Ablehnen"><i class="bi bi-x-lg"></i></button>
+                    <button class="friends-icon-btn" onclick="removeFriend('${id}')" title="${incoming ? 'Ablehnen' : 'Anfrage zurückziehen'}" aria-label="Ablehnen"><i class="bi bi-x-lg"></i></button>
                 </div>
             </div>`;
     }
@@ -13697,7 +13401,7 @@ function friendRow(friend) {
                 <button class="friends-icon-btn" onclick="event.stopPropagation(); openFriendChat('${id}')" title="Chat" aria-label="Chat">
                     <i class="bi bi-envelope${friend.unread ? '-fill' : ''}"></i>${friend.unread ? `<span class="friends-badge">${friend.unread}</span>` : ''}
                 </button>
-                <button class="friends-icon-btn" onclick="event.stopPropagation(); removeFriend('${id}')" title="Freund entfernen" aria-label="Freund entfernen"><i class="bi bi-x-lg"></i></button>
+                <button class="friends-icon-btn" data-hold="650" onclick="event.stopPropagation(); removeFriend('${id}')" title="Freund entfernen" aria-label="Freund entfernen"><i class="bi bi-x-lg"></i></button>
             </div>
         </div>`;
 }
@@ -13712,19 +13416,7 @@ async function acceptFriend(id) {
     refreshFriends();
 }
 
-async function removeFriend(id, isRequest = false) {
-    const friend = friendsUi.state?.friends.find(f => f.id === id);
-    if (!isRequest) {
-        const confirmed = await showConfirmModal({
-            title: 'Freund entfernen',
-            message: 'Möchtest du ',
-            highlight: friend?.name || 'diesen Freund',
-            suffix: ' wirklich entfernen?',
-            confirmText: 'Entfernen',
-            icon: 'bi-person-dash'
-        });
-        if (!confirmed) return;
-    }
+async function removeFriend(id) {
     try {
         await invoke('friends_remove', { id });
     } catch (error) {
@@ -14095,7 +13787,7 @@ function renderOwnerShare(profileId, status) {
             <div class="share-card">
                 <div class="share-card-head"><h3><i class="bi bi-x-octagon"></i> Teilen beenden</h3></div>
                 <p class="share-muted">Mitglieder behalten ihre Instanz, bekommen aber keine Updates mehr.</p>
-                <button class="btn btn-secondary share-danger" onclick="stopShare('${pid}')">Teilen beenden</button>
+                <button class="btn btn-secondary share-danger" data-hold="900" onclick="stopShare('${pid}')">Teilen beenden</button>
             </div>
         </div>`;
 }
@@ -14185,7 +13877,7 @@ function renderMemberShare(profileId, status) {
                 <div class="share-actions">
                     ${status.ended ? '' : `<button class="btn${updateAvailable ? '' : ' btn-secondary'}" onclick="checkSharedUpdateManually('${pid}')">
                         <i class="bi bi-arrow-repeat"></i> ${updateAvailable ? 'Update ansehen' : 'Nach Updates suchen'}</button>`}
-                    <button class="btn btn-secondary share-danger" onclick="leaveShare('${pid}')">${status.ended ? 'Aus geteilten Instanzen entfernen' : 'Instanz verlassen'}</button>
+                    <button class="btn btn-secondary share-danger" data-hold="650" onclick="leaveShare('${pid}')">${status.ended ? 'Aus geteilten Instanzen entfernen' : 'Instanz verlassen'}</button>
                 </div>
             </div>
             <div class="share-card share-span share-muted">
@@ -14284,14 +13976,6 @@ async function removeShareMember(profileId, memberId) {
 }
 
 async function stopShare(profileId) {
-    const confirmed = await showConfirmModal({
-        title: 'Teilen beenden',
-        message: 'Möchtest du das Teilen dieser Instanz wirklich beenden',
-        details: 'Mitglieder behalten ihre Instanz, bekommen aber keine Updates mehr.',
-        confirmText: 'Teilen beenden',
-        icon: 'bi-x-octagon'
-    });
-    if (!confirmed) return;
     try {
         await invoke('share_stop', { profileId });
         showToast('Teilen beendet', 'info', 2500);
@@ -14302,14 +13986,6 @@ async function stopShare(profileId) {
 }
 
 async function leaveShare(profileId) {
-    const confirmed = await showConfirmModal({
-        title: 'Instanz verlassen',
-        message: 'Möchtest du diese geteilte Instanz verlassen',
-        details: 'Die Instanz bleibt als normale Instanz erhalten, bekommt aber keine Updates mehr.',
-        confirmText: 'Verlassen',
-        icon: 'bi-box-arrow-left'
-    });
-    if (!confirmed) return;
     try {
         await invoke('share_leave', { profileId });
         showToast('Geteilte Instanz verlassen', 'info', 2500);
@@ -14734,8 +14410,34 @@ async function initLionCraftSetting() {
     });
 }
 
+// Geschützter Start: Das Backend sagt, ob dieses System ihn beherrscht
+async function initSandboxSetting() {
+    const input = document.getElementById('settings-sandbox');
+    const note = document.getElementById('settings-sandbox-status');
+    if (!input || !note) return;
+    try {
+        const status = await invoke('sandbox_status');
+        input.checked = status.available && status.enabled;
+        input.disabled = !status.available;
+        note.textContent = status.available ? '' : `${t('sandbox_unavailable')} ${status.reason}`;
+        note.classList.toggle('hidden', status.available);
+    } catch (error) {
+        debugLog('Failed to read sandbox status: ' + error, 'error');
+    }
+    input.addEventListener('change', async () => {
+        try {
+            await invoke('set_sandbox', { enabled: input.checked });
+            showToast(t(input.checked ? 'sandbox_on' : 'sandbox_off'), input.checked ? 'success' : 'warning', 3500);
+        } catch (error) {
+            input.checked = !input.checked;
+            showToast('Einstellung konnte nicht gespeichert werden: ' + error, 'error', 4000);
+        }
+    });
+}
+
 async function initPrivacySettings() {
     initLionCraftSetting();
+    initSandboxSetting();
     const settings = await getPrivacySettings();
     const toggles = [
         ['privacy-auto-update', 'auto_update_check', 'Automatische Update-Prüfung'],
@@ -14831,26 +14533,13 @@ function renderSettingsDevices() {
                     <strong>${escapeHtml(device.name)}</strong>
                     <span>${device.online ? 'Online' : 'Offline'} · ${escapeHtml(synced)}</span>
                 </div>
-                <button type="button" class="settings-icon-btn danger" data-unlink-device="${escapeAttr(device.id)}"
+                <button type="button" class="settings-icon-btn danger" data-hold="650" data-unlink-device="${escapeAttr(device.id)}"
                         title="Gerät trennen" aria-label="Gerät trennen"><i class="bi bi-x-lg"></i></button>
             </div>`;
     }).join('');
 }
 
 async function unlinkDevice(id) {
-    const device = (friendsUi.state?.devices || []).find(d => d.id === id);
-    const confirmed = await showConfirmModal({
-        title: 'Gerät trennen',
-        message: 'Möchtest du ',
-        highlight: device?.name || 'dieses Gerät',
-        suffix: ' trennen?',
-        details: 'Die Freundesliste wird dann nicht mehr abgeglichen und das Gerät nicht automatisch wieder verbunden.',
-        confirmText: 'Trennen',
-        cancelText: 'Abbrechen',
-        icon: 'bi-x-circle',
-        danger: true
-    });
-    if (!confirmed) return;
     try {
         await invoke('friends_unlink_device', { id });
         showToast('Gerät getrennt', 'success', 2500);

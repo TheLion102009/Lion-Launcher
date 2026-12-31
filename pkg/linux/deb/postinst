@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+# Nur Systeme mit AppArmor 4 kennen (und brauchen) die Erlaubnis für User-Namespaces
+if [ "$1" = "configure" ] && [ -e /etc/apparmor.d/abi/4.0 ]; then
+    install -m 644 /usr/share/lion-launcher/apparmor /etc/apparmor.d/lion-launcher
+    apparmor_parser -r /etc/apparmor.d/lion-launcher 2>/dev/null || true
+fi

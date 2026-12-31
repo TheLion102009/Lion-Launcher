@@ -16,6 +16,11 @@ Ein minimalistischer Minecraft Launcher für Linux und Windows, geschrieben in R
 - Jedes Profil kann eigene Mods, Einstellungen und Resource Packs haben
 - Automatisches Laden und Verwalten der Loader-Versionen
 
+**Geschützter Start**
+- Minecraft und lokale Server laufen in einer Sandbox des Betriebssystems (macOS: Seatbelt, Linux: bubblewrap; unter Windows noch nicht)
+- Mods sehen nur ihr eigenes Profil – keine Browser-Daten, Passwörter, Launcher-Anmeldung oder andere Profile
+- Ohne virtuelle Maschine, Grafik und Netzwerk laufen direkt
+
 **Mod Browser**
 - Durchsuche Modrinth
 - Filtere nach Minecraft-Version und Mod-Loader
